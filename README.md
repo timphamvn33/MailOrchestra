@@ -1,116 +1,78 @@
 # MailOrchestra
 
-MailOrchestra is an early-stage inbox assistant. Users can create an application
-account, connect Gmail separately, and retrieve unread messages prepared as
-plain text. Gmail access is read-only; messages are not marked as read or
-changed. Calendar, AI analysis, background jobs, and MCP are not implemented.
+An inbox assistant built with FastAPI, React, and PostgreSQL. Users can create an account, connect their Gmail via OAuth 2.0, and fetch unread messages parsed into clean plain text.
 
-**Development only:** Do not expose this build publicly yet. Account email
-verification, password reset, login abuse/rate limiting, session management,
-database migrations, production monitoring, and a deployment security review
-are still needed. Google may also require OAuth verification and a security
-assessment for the Gmail restricted scope.
+> **Status:** Early development (local dev only). Gmail access is strictly read-only—messages are never modified or marked as read.
 
-## Tech Stack
+## Core Architecture & Stack
 
-### Frontend
-- **Framework:** React 19 with TypeScript
-- **Build Tool:** Vite
-- **Styling:** Tailwind CSS with Tailwind CSS Vite plugin
-- **UI Components:** Lucide React (icons)
-- **HTTP Client:** Fetch API
-
-### Backend
-- **Framework:** FastAPI 0.115+
-- **Server:** Uvicorn 0.30+
-- **Database:** PostgreSQL 17 with SQLAlchemy 2.0+ ORM
-- **Database Driver:** Psycopg 3.2+ (async-ready PostgreSQL adapter)
-- **Authentication:** Argon2 password hashing, Fernet encryption
-- **Google Integration:** OAuth 2.0 for Gmail API (read-only access)
-- **HTTP Client:** HTTPX 0.27+
-- **Email Processing:** BeautifulSoup 4.12+ for HTML parsing
-- **Email Validation:** email-validator 2+
-
-### Infrastructure
-- **Containerization:** Docker & Docker Compose
-- **Database:** PostgreSQL 17 (Alpine)
-- **Python:** 3.12+
-- **Node.js:** 20+ (for frontend)
-
-### Security
-- **Password Hashing:** Argon2-CFFI
-- **Token Encryption:** Cryptography (Fernet)
-- **CORS:** FastAPI built-in middleware
-- **Session Management:** HTTP-only cookies with CSRF protection
-
-### Development
-- **Package Manager (Backend):** pip with setuptools
-- **Package Manager (Frontend):** npm
-- **Testing:** pytest (backend setup ready)
-- **Environment Management:** python-dotenv
-
-
+* **Frontend:** React 19, TypeScript, Vite, Tailwind CSS
+* **Backend:** FastAPI, SQLAlchemy 2.0 (async), PostgreSQL 17
+* **Auth & Security:** Argon2 password hashing, Fernet encryption for OAuth tokens at rest, HTTP-only session cookies with CSRF protection
+* **Integrations:** Google Gmail API (`gmail.readonly`), BeautifulSoup4 for HTML-to-text parsing
+* **Infrastructure:** Docker & Docker Compose
 
 ## Quick Start
 
-### With Docker Compose (Recommended)
-```bash
-# Start all services (database, backend, frontend)
-docker-compose up
+### Using Docker Compose (Recommended)
 
-# Services will be available at:
-# Frontend: http://localhost:5173
-# Backend: http://localhost:8000
-```
+1. Copy the example environment file and configure your secrets and Google OAuth credentials:
+   ```bash
+   cp .env.example .env
+   ```
+2. Start the database, backend, and frontend containers:
+   ```bash
+   docker-compose up --build
+   ```
+   * **Frontend:** `http://localhost:5173`
+   * **Backend API:** `http://localhost:8000` (Docs at `/docs`)
 
-### Manual Setup
+### Manual Local Setup
 
-#### Prerequisites
-- Python 3.12+
-- Node.js 20+
-- PostgreSQL 17+
+**Prerequisites:** Python 3.12+, Node.js 20+, and a running PostgreSQL 17 instance.
 
-#### Backend Setup
-From the repository root:
-
+**Backend:**
 ```bash
 cd backend
-py -3 -m venv .venv
-source "$(cygpath -u '.venv\Scripts\activate')"  # On Windows Git Bash
-# or on Windows PowerShell: .\.venv\Scripts\Activate.ps1
-
+python -m venv .venv
+source .venv/bin/activate  # On Windows PowerShell: .\.venv\Scripts\Activate.ps1
 pip install -e .
-python -m uvicorn app.main:app --reload
+uvicorn app.main:app --reload
 ```
 
-The backend will be available at `http://localhost:8000`
-
-#### Frontend Setup
-In a new terminal:
-
+**Frontend:**
 ```bash
 cd frontend
 npm install
 npm run dev
 ```
+
 ## Project Structure
 
-```
+```text
 MailOrchestra/
-├── frontend/              # React + TypeScript + Vite
-│   ├── src/
-│   │   ├── App.tsx
-│   │   ├── components/
-│   │   └── services/
-│   └── package.json
-├── backend/              # FastAPI + SQLAlchemy
+├── backend/
 │   ├── app/
-│   │   ├── api/routes/   # API endpoints
-│   │   ├── core/         # Config, security, logging
-│   │   ├── db/           # Database setup
-│   │   └── integration/  # Google Gmail, OpenAI
+│   │   ├── api/routes/     # REST endpoints
+│   │   ├── core/           # Config, Argon2/Fernet security, logging
+│   │   ├── db/             # SQLAlchemy models & session setup
+│   │   └── integration/    # Gmail API & OpenAI clients
 │   ├── pyproject.toml
 │   └── Dockerfile
-├── docker-compose.yml     # Complete dev environment
-└── README.md
+├── frontend/
+│   ├── src/
+│   │   ├── components/
+│   │   └── services/       # API client wrappers
+│   └── package.json
+└── docker-compose.yml
 ```
+
+## Roadmap
+
+* [x] User authentication & encrypted Gmail OAuth token storage
+* [x] Read-only unread email ingestion and HTML stripping
+* [ ] Database migrations (Alembic)
+* [ ] Background sync workers
+* [ ] AI message triage and RAG-based email search
+* [ ] Google Calendar integration
+* [ ] Production hardening (rate limiting, email verification, password reset)
