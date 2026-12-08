@@ -1,0 +1,172 @@
+import asyncio
+import base64
+from urllib.parse import parse_qs, urlparse
+
+import httpx
+import pytest
+from cryptography.fernet import Fernet
+from sqlalchemy import select
+
+from app.core.config import get_settings
+from app.core.security import GmailCredential, decrypt
+from app.db.database import get_engine, init_db
+from app.integration.gmail.messages import preprocess_message
+from app.main import app
+from sqlalchemy.orm import Session
+
+
+@pytest.fixture
+def configured(monkeypatch, tmp_path):
+    monkeypatch.setenv("DATABASE_URL", f"sqlite:///{(tmp_path / 'test.db').as_posix()}")
+    monkeypatch.setenv("APP_ORIGIN", "http://localhost:5173")
+    monkeypatch.setenv("GOOGLE_CLIENT_ID", "client-id")
+    monkeypatch.setenv("GOOGLE_CLIENT_SECRET", "client-secret")
+    monkeypatch.setenv("GOOGLE_REDIRECT_URI", "http://localhost:5173/api/auth/google/callback")
+    monkeypatch.setenv("TOKEN_ENCRYPTION_KEY", Fernet.generate_key().decode())
+    monkeypatch.setenv("COOKIE_SECURE", "false")
+    get_settings.cache_clear()
+    get_engine.cache_clear()
+    init_db()
+    yield
+    get_engine().dispose()
+    get_engine.cache_clear()
+    get_settings.cache_clear()
+
+
+def test_backend_startup(configured):
+    async def run():
+        async with app.router.lifespan_context(app):
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://localhost:5173") as client:
+                assert (await client.get("/api/health")).json() == {"status": "ok"}
+
+    asyncio.run(run())
+
+
+def test_oauth_credentials_are_encrypted_and_isolated(configured, monkeypatch):
+    def exchange(url, data, timeout):
+        assert url == "https://oauth2.googleapis.com/token"
+        assert data["code_verifier"]
+        return httpx.Response(200, json={
+            "refresh_token": "private-refresh-token",
+            "scope": "https://www.googleapis.com/auth/gmail.readonly",
+        }, request=httpx.Request("POST", url))
+
+    monkeypatch.setattr("app.api.routes.auth.httpx.post", exchange)
+
+    async def run():
+        transport = httpx.ASGITransport(app=app)
+        async with (
+            httpx.AsyncClient(transport=transport, base_url="http://localhost:5173") as alice,
+            httpx.AsyncClient(transport=transport, base_url="http://localhost:5173") as bob,
+        ):
+            origin = {"Origin": "http://localhost:5173"}
+            data = {"email": "alice@example.com", "password": "a-strong-password"}
+            assert (await alice.post("/api/auth/signup", json=data)).status_code == 403
+            signup = await alice.post("/api/auth/signup", json=data, headers=origin)
+            assert signup.status_code == 201
+            assert "httponly" in signup.headers["set-cookie"].lower()
+            assert (await bob.post("/api/auth/signup", json={"email": "bob@example.com", "password": "another-password"}, headers=origin)).status_code == 201
+            start = await alice.post("/api/auth/google/start", headers=origin)
+            query = parse_qs(urlparse(start.json()["authorization_url"]).query)
+            assert query["code_challenge_method"] == ["S256"]
+            state = query["state"][0]
+            assert (await bob.get("/api/auth/google/callback", params={"state": state, "code": "code"})).status_code == 400
+            assert (await alice.get("/api/auth/google/callback", params={"state": state, "code": "code"})).status_code == 303
+            assert (await alice.get("/api/auth/google/callback", params={"state": state, "code": "code"})).status_code == 400
+            assert (await alice.get("/api/auth/me")).json()["gmail_connected"] is True
+            assert (await bob.get("/api/auth/me")).json()["gmail_connected"] is False
+            assert (await bob.get("/api/gmail/unread")).status_code == 400
+            assert (await alice.post("/api/auth/logout", headers=origin)).status_code == 204
+            assert (await alice.get("/api/auth/me")).status_code == 401
+
+    asyncio.run(run())
+    with Session(get_engine()) as db:
+        credential = db.scalar(select(GmailCredential))
+        assert credential is not None
+        assert "private-refresh-token" not in credential.encrypted_refresh_token
+        assert decrypt(credential.encrypted_refresh_token) == "private-refresh-token"
+
+
+def test_login_and_oauth_failure(configured, monkeypatch):
+    def exchange(url, data, timeout):
+        return httpx.Response(200, json={"scope": "https://www.googleapis.com/auth/gmail.readonly"}, request=httpx.Request("POST", url))
+
+    monkeypatch.setattr("app.api.routes.auth.httpx.post", exchange)
+
+    async def run():
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://localhost:5173") as client:
+            origin = {"Origin": "http://localhost:5173"}
+            data = {"email": "alice@example.com", "password": "a-strong-password"}
+            assert (await client.post("/api/auth/signup", json=data, headers=origin)).status_code == 201
+            assert (await client.post("/api/auth/logout", headers=origin)).status_code == 204
+            assert (await client.post("/api/auth/login", json={**data, "password": "wrong-password"}, headers=origin)).status_code == 401
+            assert (await client.post("/api/auth/login", json=data, headers=origin)).status_code == 200
+            result = await client.post("/api/auth/google/start", headers=origin)
+            state = parse_qs(urlparse(result.json()["authorization_url"]).query)["state"][0]
+            assert (await client.get("/api/auth/google/callback", params={"state": state, "code": "code"})).status_code == 502
+            assert (await client.get("/api/auth/me")).json()["gmail_connected"] is False
+            assert (await client.get("/api/auth/google/callback", params={"state": state, "code": "code"})).status_code == 400
+
+    asyncio.run(run())
+
+
+def encoded(text):
+    return base64.urlsafe_b64encode(text.encode()).decode().rstrip("=")
+
+
+def test_preprocess_alternative_html_and_attachments():
+    message = {
+        "id": "123", "snippet": "Preview",
+        "payload": {
+            "mimeType": "multipart/mixed",
+            "headers": [
+                {"name": "From", "value": "Sender <sender@example.com>"},
+                {"name": "Subject", "value": "Hello"},
+                {"name": "Date", "value": "Wed, 2 Dec 2026 10:00:00 +0000"},
+            ],
+            "parts": [
+                {"mimeType": "multipart/alternative", "parts": [
+                    {"mimeType": "text/plain", "body": {"attachmentId": "inline"}},
+                    {"mimeType": "text/html", "body": {"data": encoded("<p>Duplicate</p>")}},
+                ]},
+                {"mimeType": "text/plain", "filename": "attachment.txt", "body": {"data": encoded("secret attachment")}},
+            ],
+        },
+    }
+    result = preprocess_message(message, lambda attachment_id: encoded("Hello  there\n> old reply"))
+    assert result == {
+        "id": "123", "sender": "Sender <sender@example.com>", "subject": "Hello",
+        "date": "Wed, 2 Dec 2026 10:00:00 +0000", "snippet": "Preview", "body": "Hello there",
+    }
+    message["payload"]["parts"] = [{"mimeType": "text/html", "body": {"data": encoded(
+        "<p>Hi &amp; welcome</p><script>hidden()</script><blockquote>old reply</blockquote>"
+    )}}]
+    assert preprocess_message(message, lambda _: "").get("body") == "Hi & welcome"
+
+
+def test_unread_gmail_requests_and_pagination(configured, monkeypatch):
+    from app.integration.gmail import client as gmail_client
+
+    calls = []
+
+    def respond(request):
+        calls.append(request)
+        if request.url.host == "oauth2.googleapis.com":
+            assert b"refresh_token=stored-token" in request.content
+            return httpx.Response(200, json={"access_token": "access"})
+        assert request.headers["authorization"] == "Bearer access"
+        if request.url.path.endswith("/messages"):
+            assert request.url.params["q"] == "is:unread"
+            assert request.url.params["pageToken"] == "next"
+            return httpx.Response(200, json={"messages": [{"id": "m1"}], "nextPageToken": "later"})
+        if request.url.path.endswith("/attachments/part"):
+            return httpx.Response(200, json={"data": encoded("The body")})
+        return httpx.Response(200, json={"id": "m1", "payload": {"mimeType": "text/plain", "body": {"attachmentId": "part"}}})
+
+    real_client = httpx.Client
+    monkeypatch.setattr(gmail_client.httpx, "Client", lambda **kwargs: real_client(transport=httpx.MockTransport(respond), **kwargs))
+    from app.core.security import encrypt
+    result = gmail_client.get_unread(GmailCredential(user_id=1, encrypted_refresh_token=encrypt("stored-token")), "next")
+    assert result["messages"][0]["body"] == "The body"
+    assert result["next_page_token"] == "later"
+    assert len(calls) == 4
