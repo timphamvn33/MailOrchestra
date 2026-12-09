@@ -1,12 +1,16 @@
 import { useEffect, useState } from 'react'
-import { Inbox, Sparkles } from 'lucide-react'
+import { Inbox, Sparkles, Trash2, Archive, Star, Mail, MailOpen } from 'lucide-react'
 
 type Account = { email: string; gmail_connected: boolean }
 type Email = { id: string; sender: string; subject: string; date: string; snippet: string; body: string }
 type EmailPage = { messages: Email[]; next_page_token: string | null }
 
-async function api<T>(path: string, init?: RequestInit): Promise<T> {
+async function api<T>(path: string, init?: RequestInit, onUnauthorized?: () => void): Promise<T> {
   const response = await fetch(path, init)
+  if (response.status === 401) {
+    if (onUnauthorized) onUnauthorized()
+    throw new Error('Session expired. Please sign in again.')
+  }
   if (!response.ok) {
     const body: unknown = await response.json().catch(() => null)
     const detail = typeof body === 'object' && body !== null && 'detail' in body && typeof body.detail === 'string'
@@ -43,6 +47,9 @@ function App() {
   const [password, setPassword] = useState('')
   const [messages, setMessages] = useState<Email[]>([])
   const [nextPage, setNextPage] = useState<string | null>(null)
+  const [sort, setSort] = useState<'latest' | 'oldest'>('latest')
+  const [startDate, setStartDate] = useState('')
+  const [endDate, setEndDate] = useState('')
 
   useEffect(() => {
     const controller = new AbortController()
@@ -57,6 +64,30 @@ function App() {
     })
     return () => controller.abort()
   }, [])
+
+  // Auto-refresh session every 10 minutes (session expires in 15 minutes)
+  useEffect(() => {
+    const interval = setInterval(() => {
+      if (account) {
+        fetch('/api/auth/me').then(response => {
+          if (response.status === 401) {
+            setAccount(null)
+            setMessages([])
+          }
+        }).catch(() => {
+          // Ignore errors on background refresh
+        })
+      }
+    }, 10 * 60 * 1000) // 10 minutes
+    return () => clearInterval(interval)
+  }, [account])
+
+  // Auto-reload messages when filters change
+  useEffect(() => {
+    if (account?.gmail_connected && messages.length === 0 && !loadingMessages) {
+      void loadMessages()
+    }
+  }, [sort, startDate, endDate])
 
   async function submitAccount(event: React.FormEvent) {
     event.preventDefault()
@@ -78,7 +109,7 @@ function App() {
     setBusy(true)
     setError('')
     try {
-      const result = await api<{ authorization_url: string }>('/api/auth/google/start', { method: 'POST' })
+      const result = await api<{ authorization_url: string }>('/api/auth/google/start', { method: 'POST' }, handleUnauthorized)
       window.location.assign(result.authorization_url)
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to connect Gmail')
@@ -90,8 +121,14 @@ function App() {
     setLoadingMessages(true)
     setError('')
     try {
-      const query = token ? `?page_token=${encodeURIComponent(token)}` : ''
-      const result = await api<EmailPage>(`/api/gmail/unread${query}`)
+      const params = new URLSearchParams()
+      if (token) params.append('page_token', token)
+      params.append('sort', sort)
+      if (startDate) params.append('start_date', startDate)
+      if (endDate) params.append('end_date', endDate)
+      
+      const query = params.toString()
+      const result = await api<EmailPage>(`/api/gmail/unread${query ? '?' + query : ''}`, undefined, handleUnauthorized)
       setMessages(previous => token ? [...previous, ...result.messages] : result.messages)
       setNextPage(result.next_page_token)
     } catch (err) {
@@ -112,7 +149,63 @@ function App() {
     } finally { setBusy(false) }
   }
 
+  function handleUnauthorized() {
+    setError('Session expired. Please sign in again.')
+    setAccount(null)
+    setMessages([])
+    setNextPage(null)
+  }
+
+  async function deleteMessage(messageId: string) {
+    setError('')
+    try {
+      await api<{ success: boolean }>(`/api/gmail/messages/${messageId}`, { method: 'DELETE' }, handleUnauthorized)
+      setMessages(messages.filter(m => m.id !== messageId))
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to delete message')
+    }
+  }
+
+  async function markAsRead(messageId: string) {
+    setError('')
+    try {
+      await api<{ success: boolean }>(`/api/gmail/messages/${messageId}/read`, { method: 'POST' }, handleUnauthorized)
+      setMessages(messages.filter(m => m.id !== messageId))
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to mark as read')
+    }
+  }
+
+  async function markAsUnread(messageId: string) {
+    setError('')
+    try {
+      await api<{ success: boolean }>(`/api/gmail/messages/${messageId}/unread`, { method: 'POST' }, handleUnauthorized)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to mark as unread')
+    }
+  }
+
+  async function archiveMessage(messageId: string) {
+    setError('')
+    try {
+      await api<{ success: boolean }>(`/api/gmail/messages/${messageId}/archive`, { method: 'POST' }, handleUnauthorized)
+      setMessages(messages.filter(m => m.id !== messageId))
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to archive message')
+    }
+  }
+
+  async function starMessage(messageId: string) {
+    setError('')
+    try {
+      await api<{ success: boolean; starred: boolean }>(`/api/gmail/messages/${messageId}/star?starred=true`, { method: 'POST' }, handleUnauthorized)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to star message')
+    }
+  }
+
   const button = 'rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-50'
+  const actionButton = 'p-2 hover:bg-gray-100 rounded-lg transition-colors'
   return (
     <main className="mx-auto max-w-5xl px-6 py-10 sm:px-10 sm:py-16">
       <header className="flex items-center justify-between gap-4">
@@ -140,24 +233,93 @@ function App() {
           <div className="mt-8">
             <p className="text-sm text-slate-600">Signed in as {account.email}</p>
             <div className="mt-4 flex flex-wrap items-center gap-3">
-            <button className={button} disabled={busy || loadingMessages} onClick={() => void connect()}>{account.gmail_connected ? 'Reconnect Gmail' : 'Connect Gmail'}</button>
-            {account.gmail_connected && <button className={button} disabled={busy || loadingMessages} onClick={() => void loadMessages()}><Inbox className="mr-2 inline" size={16} />Load unread email</button>}
+              <button className={button} disabled={busy || loadingMessages} onClick={() => void connect()}>{account.gmail_connected ? 'Reconnect Gmail' : 'Connect Gmail'}</button>
+              {account.gmail_connected && <button className={button} disabled={busy || loadingMessages} onClick={() => void loadMessages()}><Inbox className="mr-2 inline" size={16} />Load unread email</button>}
             </div>
-          {loadingMessages ? (
-            <SkeletonLoader />
-          ) : (
-            <div className="mt-8 grid gap-4">
-              {messages.map(message => (
-                <article key={message.id} className="rounded-2xl border border-slate-200 bg-white p-5">
-                  <h2 className="font-semibold">{message.subject || '(No subject)'}</h2>
-                  <p className="mt-1 text-sm text-slate-600">{message.sender} · {message.date}</p>
-                  <p className="mt-3 text-sm text-slate-600">{message.snippet}</p>
-                  {message.body && <details className="mt-3 text-sm"><summary className="cursor-pointer text-indigo-700">Prepared message</summary><p className="mt-2 whitespace-pre-wrap">{message.body}</p></details>}
-                </article>
-              ))}
-            </div>
-          )}
-          {!loadingMessages && nextPage && <button className={`${button} mt-5`} disabled={busy || loadingMessages} onClick={() => void loadMessages(nextPage)}>Load more</button>}
+            
+            {/* Filter and Sort Controls */}
+            {account.gmail_connected && messages.length > 0 && (
+              <div className="mt-6 rounded-lg border border-slate-200 bg-slate-50 p-4">
+                <h3 className="mb-4 text-sm font-semibold text-slate-700">Filter & Sort</h3>
+                <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                  {/* Sort */}
+                  <label className="grid gap-1 text-sm">
+                    <span className="font-medium text-slate-600">Sort by</span>
+                    <select
+                      value={sort}
+                      onChange={(e) => { setSort(e.target.value as 'latest' | 'oldest'); setMessages([]); setNextPage(null) }}
+                      className="rounded border border-slate-300 p-2 text-sm"
+                    >
+                      <option value="latest">Latest first</option>
+                      <option value="oldest">Oldest first</option>
+                    </select>
+                  </label>
+                  
+                  {/* Start Date */}
+                  <label className="grid gap-1 text-sm">
+                    <span className="font-medium text-slate-600">From date</span>
+                    <input
+                      type="date"
+                      value={startDate}
+                      onChange={(e) => { setStartDate(e.target.value); setMessages([]); setNextPage(null) }}
+                      className="rounded border border-slate-300 p-2 text-sm"
+                    />
+                  </label>
+                  
+                  {/* End Date */}
+                  <label className="grid gap-1 text-sm">
+                    <span className="font-medium text-slate-600">To date</span>
+                    <input
+                      type="date"
+                      value={endDate}
+                      onChange={(e) => { setEndDate(e.target.value); setMessages([]); setNextPage(null) }}
+                      className="rounded border border-slate-300 p-2 text-sm"
+                    />
+                  </label>
+                  
+                  {/* Clear Filters */}
+                  <div className="flex items-end">
+                    <button
+                      onClick={() => { setSort('latest'); setStartDate(''); setEndDate(''); setMessages([]); setNextPage(null) }}
+                      className="text-sm text-indigo-700 hover:text-indigo-800 font-medium w-full text-left"
+                    >
+                      Clear filters
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
+            
+            {loadingMessages ? (
+              <SkeletonLoader />
+            ) : (
+              <div className="mt-8 grid gap-4">
+                {messages.length === 0 && account.gmail_connected ? (
+                  <p className="text-center text-slate-500 py-8">No messages found. Try adjusting your filters.</p>
+                ) : (
+                  messages.map(message => (
+                    <article key={message.id} className="rounded-2xl border border-slate-200 bg-white p-5">
+                      <div className="flex justify-between items-start">
+                        <div className="flex-1">
+                          <h2 className="font-semibold">{message.subject || '(No subject)'}</h2>
+                          <p className="mt-1 text-sm text-slate-600">{message.sender} · {message.date}</p>
+                          <p className="mt-3 text-sm text-slate-600">{message.snippet}</p>
+                          {message.body && <details className="mt-3 text-sm"><summary className="cursor-pointer text-indigo-700">Prepared message</summary><p className="mt-2 whitespace-pre-wrap">{message.body}</p></details>}
+                        </div>
+                        <div className="flex gap-2 ml-4">
+                          <button onClick={() => void markAsRead(message.id)} title="Mark as read" className={`${actionButton} text-slate-500 hover:text-indigo-600`}><MailOpen size={18} /></button>
+                          <button onClick={() => void markAsUnread(message.id)} title="Mark as unread" className={`${actionButton} text-slate-500 hover:text-blue-600`}><Mail size={18} /></button>
+                          <button onClick={() => void archiveMessage(message.id)} title="Archive" className={`${actionButton} text-slate-500 hover:text-yellow-600`}><Archive size={18} /></button>
+                          <button onClick={() => void starMessage(message.id)} title="Star" className={`${actionButton} text-slate-500 hover:text-yellow-500`}><Star size={18} /></button>
+                          <button onClick={() => void deleteMessage(message.id)} title="Delete" className={`${actionButton} text-slate-500 hover:text-red-600`}><Trash2 size={18} /></button>
+                        </div>
+                      </div>
+                    </article>
+                  ))
+                )}
+              </div>
+            )}
+            {!loadingMessages && nextPage && <button className={`${button} mt-5`} disabled={busy || loadingMessages} onClick={() => void loadMessages(nextPage)}>Load more</button>}
           </div>
         )}
       </section>
