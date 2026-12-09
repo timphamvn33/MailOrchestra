@@ -75,6 +75,6 @@ def current_session(request: Request, db: Session = Depends(get_db)) -> LoginSes
 
 def set_session_cookie(response, token: str):
     response.set_cookie(
-        "mailorchestra_session", token, max_age=7 * 24 * 60 * 60,
+        "mailorchestra_session", token, max_age=15 * 60,
         httponly=True, secure=get_settings().cookie_secure, samesite="lax", path="/",
     )

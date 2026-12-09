@@ -62,7 +62,8 @@ def me(session: LoginSession = Depends(current_session), db: Session = Depends(g
     user = db.get(User, session.user_id)
     if user is None:
         raise HTTPException(status_code=401, detail="Sign in required")
-    return {"email": user.email, "gmail_connected": db.get(GmailCredential, user.id) is not None}
+    gmail_connected = db.get(GmailCredential, user.id) is not None
+    return {"email": user.email, "gmail_connected": gmail_connected}
 
 
 @router.post("/logout", status_code=204)

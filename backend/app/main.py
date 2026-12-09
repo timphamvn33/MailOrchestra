@@ -22,7 +22,9 @@ app = FastAPI(title="MailOrchestra API", version="0.1.0", lifespan=lifespan)
 
 @app.middleware("http")
 async def security_headers(request: Request, call_next):
+    print(f"[MIDDLEWARE] {request.method} {request.url.path}")
     if request.method not in ("GET", "HEAD", "OPTIONS") and request.headers.get("origin") != get_settings().app_origin:
+        print(f"[MIDDLEWARE] CORS check failed: origin={request.headers.get('origin')}, expected={get_settings().app_origin}")
         return JSONResponse(status_code=403, content={"detail": "Invalid request origin"})
     response = await call_next(request)
     response.headers["Cache-Control"] = "no-store"
