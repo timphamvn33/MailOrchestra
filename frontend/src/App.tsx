@@ -6,7 +6,7 @@ type Email = { id: string; sender: string; subject: string; date: string; snippe
 type EmailPage = { messages: Email[]; next_page_token: string | null }
 
 async function api<T>(path: string, init?: RequestInit, onUnauthorized?: () => void): Promise<T> {
-  const response = await fetch(path, init)
+  const response = await fetch(path, { credentials: 'include', ...init })
   if (response.status === 401) {
     if (onUnauthorized) onUnauthorized()
     throw new Error('Session expired. Please sign in again.')
@@ -53,7 +53,7 @@ function App() {
 
   useEffect(() => {
     const controller = new AbortController()
-    fetch('/api/auth/me', { signal: controller.signal }).then(async response => {
+    fetch('/api/auth/me', { signal: controller.signal, credentials: 'include' }).then(async response => {
       if (response.status === 401) return null
       if (!response.ok) throw new Error(`Unable to load account (${response.status})`)
       return response.json() as Promise<Account>
@@ -69,7 +69,7 @@ function App() {
   useEffect(() => {
     const interval = setInterval(() => {
       if (account) {
-        fetch('/api/auth/me').then(response => {
+        fetch('/api/auth/me', { credentials: 'include' }).then(response => {
           if (response.status === 401) {
             setAccount(null)
             setMessages([])
