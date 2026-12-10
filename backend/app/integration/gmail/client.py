@@ -1,4 +1,7 @@
 import httpx
+import logging
+import threading
+import time
 from datetime import datetime
 from fastapi import HTTPException
 
@@ -9,39 +12,67 @@ from app.integration.gmail.messages import preprocess_message
 
 GMAIL_API = "https://gmail.googleapis.com/gmail/v1/users/me"
 
+logger = logging.getLogger(__name__)
+
+# Shared client: reuses connections instead of a new TLS handshake per call
+_http = httpx.Client(
+    timeout=httpx.Timeout(15.0, connect=5.0),
+    limits=httpx.Limits(max_connections=50, max_keepalive_connections=20),
+)
+# user_id -> (encrypted_refresh_token, access_token, expires_at_epoch)
+_token_cache: dict[str, tuple[str, str, float]] = {}
+_token_lock = threading.Lock()
 
 def _get_access_token(credential: GmailCredential) -> str:
-    """Get a fresh access token using the refresh token."""
-    settings = get_settings()
-    try:
-        print(f"[DEBUG] Getting access token for user {credential.user_id}")
-        with httpx.Client(timeout=60) as client:
-            print(f"[DEBUG] Making token request to {TOKEN_URL}")
-            response = client.post(TOKEN_URL, data={
+    """Get an access token, reusing a cached one until shortly before it expires."""
+    key = str(credential.user_id)
+
+    cached = _token_cache.get(key)
+    if cached and cached[0] == credential.encrypted_refresh_token and cached[2] > time.time() + 60:
+        return cached[1]
+
+    # Lock so concurrent requests for the same user don't all refresh at once
+    with _token_lock:
+        cached = _token_cache.get(key)  # re-check after acquiring the lock
+        if cached and cached[0] == credential.encrypted_refresh_token and cached[2] > time.time() + 60:
+            return cached[1]
+
+        settings = get_settings()
+        try:
+            response = _http.post(TOKEN_URL, data={
                 "client_id": settings.google_client_id,
                 "client_secret": settings.google_client_secret,
                 "refresh_token": decrypt(credential.encrypted_refresh_token),
                 "grant_type": "refresh_token",
             })
-            print(f"[DEBUG] Token response status: {response.status_code}")
-            if response.status_code == 400:
-                try:
-                    error = response.json().get("error")
-                except ValueError:
-                    error = None
-                if error == "invalid_grant":
-                    raise HTTPException(status_code=401, detail="Gmail authorization expired; reconnect Gmail")
-            response.raise_for_status()
-            token = response.json()["access_token"]
-            print(f"[DEBUG] Successfully got access token")
-            return token
-    except HTTPException:
-        raise
-    except Exception as exc:
-        import traceback
-        print(f"ERROR in _get_access_token: {type(exc).__name__}: {exc}")
-        traceback.print_exc()
-        raise HTTPException(status_code=502, detail=f"Unable to get access token: {str(exc)}") from exc
+        except httpx.TimeoutException:
+            logger.warning("Timeout refreshing token for user %s", credential.user_id)
+            raise HTTPException(status_code=504, detail="Google took too long to respond")
+        except httpx.RequestError as exc:
+            logger.error("Network error refreshing token: %s", exc)
+            raise HTTPException(status_code=502, detail="Unable to reach Google")
+
+        if response.status_code in (400, 401):
+            try:
+                error = response.json().get("error")
+            except ValueError:
+                error = None
+            if error == "invalid_grant":
+                _token_cache.pop(key, None)
+                raise HTTPException(status_code=401, detail="Gmail authorization expired; reconnect Gmail")
+
+        if response.is_error:
+            logger.error("Token refresh failed: %s", response.status_code)  # don't log the body, it may be sensitive
+            raise HTTPException(status_code=502, detail="Unable to get access token")
+
+        data = response.json()
+        token = data["access_token"]
+        _token_cache[key] = (
+            credential.encrypted_refresh_token,
+            token,
+            time.time() + int(data.get("expires_in", 3600)),
+        )
+        return token
 
 
 def get_unread(
@@ -120,32 +151,34 @@ def get_unread(
 
 
 def mark_as_read(credential: GmailCredential, message_id: str) -> dict:
-    """Mark a single message as read."""
+    token = _get_access_token(credential)
+
     try:
-        print(f"[DEBUG] mark_as_read called for message {message_id}")
-        token = _get_access_token(credential)
-        headers = {"Authorization": f"Bearer {token}"}
-        
-        with httpx.Client(timeout=60) as client:
-            print(f"[DEBUG] Sending modify request for {message_id}")
-            response = client.post(
-                f"{GMAIL_API}/messages/{message_id}/modify",
-                json={"removeLabelIds": ["UNREAD"]},
-                headers=headers,
-            )
-            print(f"[DEBUG] Response status: {response.status_code}")
-            if response.status_code == 401:
-                raise HTTPException(status_code=401, detail="Gmail authorization expired; reconnect Gmail")
-            response.raise_for_status()
-            print(f"[DEBUG] Successfully marked {message_id} as read")
-            return {"success": True, "message_id": message_id}
-    except HTTPException:
-        raise
-    except Exception as exc:
-        import traceback
-        print(f"ERROR in mark_as_read: {type(exc).__name__}: {exc}")
-        traceback.print_exc()
-        raise HTTPException(status_code=502, detail=f"Unable to mark message as read: {str(exc)}") from exc
+        response = _http.post(
+            f"{GMAIL_API}/messages/{message_id}/modify",
+            json={"removeLabelIds": ["UNREAD"]},
+            headers={"Authorization": f"Bearer {token}"},
+        )
+    except httpx.TimeoutException:
+        raise HTTPException(status_code=504, detail="Gmail took too long to respond")
+    except httpx.RequestError as exc:
+        logger.error("Gmail network error: %s", exc)
+        raise HTTPException(status_code=502, detail="Unable to reach Gmail")
+
+    if response.status_code == 401:
+        # Cached token may have been revoked early; drop it so the next call refreshes
+        _token_cache.pop(str(credential.user_id), None)
+        raise HTTPException(status_code=401, detail="Gmail authorization expired; reconnect Gmail")
+    if response.status_code == 429:
+        raise HTTPException(status_code=429, detail="Gmail rate limit hit, try again shortly")
+    if response.is_error:
+        logger.error("Gmail modify failed with HTTP %s", response.status_code)
+        raise HTTPException(
+            status_code=502,
+            detail=f"Unable to mark message as read (Gmail returned HTTP {response.status_code})",
+        )
+
+    return {"success": True, "message_id": message_id}
 
 
 def mark_as_unread(credential: GmailCredential, message_id: str) -> dict:

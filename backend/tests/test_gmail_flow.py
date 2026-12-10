@@ -164,9 +164,71 @@ def test_unread_gmail_requests_and_pagination(configured, monkeypatch):
         return httpx.Response(200, json={"id": "m1", "payload": {"mimeType": "text/plain", "body": {"attachmentId": "part"}}})
 
     real_client = httpx.Client
+    monkeypatch.setattr(gmail_client, "_token_cache", {})
     monkeypatch.setattr(gmail_client.httpx, "Client", lambda **kwargs: real_client(transport=httpx.MockTransport(respond), **kwargs))
     from app.core.security import encrypt
-    result = gmail_client.get_unread(GmailCredential(user_id=1, encrypted_refresh_token=encrypt("stored-token")), "next")
+    with real_client(transport=httpx.MockTransport(respond)) as client:
+        monkeypatch.setattr(gmail_client, "_http", client)
+        result = gmail_client.get_unread(GmailCredential(user_id=1, encrypted_refresh_token=encrypt("stored-token")), "next")
     assert result["messages"][0]["body"] == "The body"
     assert result["next_page_token"] == "later"
     assert len(calls) == 4
+
+
+def test_mark_as_read_removes_unread_label(configured, monkeypatch):
+    from app.integration.gmail import client as gmail_client
+
+    monkeypatch.setattr(gmail_client, "_get_access_token", lambda credential: "access")
+
+    def respond(request):
+        assert request.url.path.endswith("/messages/message-id/modify")
+        assert request.headers["authorization"] == "Bearer access"
+        assert request.content == b'{"removeLabelIds":["UNREAD"]}'
+        return httpx.Response(200, json={"id": "message-id"})
+
+    with httpx.Client(transport=httpx.MockTransport(respond)) as client:
+        monkeypatch.setattr(gmail_client, "_http", client)
+        assert gmail_client.mark_as_read(GmailCredential(user_id=1), "message-id") == {
+            "success": True, "message_id": "message-id",
+        }
+
+
+def test_gmail_access_token_refreshes_after_reconnect(configured, monkeypatch):
+    from app.core.security import encrypt
+    from app.integration.gmail import client as gmail_client
+
+    requests = []
+
+    def respond(request):
+        requests.append(request)
+        token = "new-access" if b"refresh_token=new-refresh" in request.content else "old-access"
+        return httpx.Response(200, json={"access_token": token, "expires_in": 3600})
+
+    monkeypatch.setattr(gmail_client, "_token_cache", {})
+    with httpx.Client(transport=httpx.MockTransport(respond)) as client:
+        monkeypatch.setattr(gmail_client, "_http", client)
+        credential = GmailCredential(user_id=1, encrypted_refresh_token=encrypt("old-refresh"))
+        assert gmail_client._get_access_token(credential) == "old-access"
+        assert gmail_client._get_access_token(credential) == "old-access"
+        credential.encrypted_refresh_token = encrypt("new-refresh")
+        assert gmail_client._get_access_token(credential) == "new-access"
+        assert len(requests) == 2
+
+
+def test_mark_as_read_reports_gmail_status_without_response_body(configured, monkeypatch):
+    from fastapi import HTTPException
+    from app.integration.gmail import client as gmail_client
+
+    monkeypatch.setattr(gmail_client, "_get_access_token", lambda credential: "access")
+
+    def respond(request):
+        assert request.url.path.endswith("/messages/message-id/modify")
+        assert request.content == b'{"removeLabelIds":["UNREAD"]}'
+        return httpx.Response(403, json={"error": {"message": "sensitive upstream detail"}})
+
+    with httpx.Client(transport=httpx.MockTransport(respond)) as client:
+        monkeypatch.setattr(gmail_client, "_http", client)
+        with pytest.raises(HTTPException) as exc:
+            gmail_client.mark_as_read(GmailCredential(user_id=1), "message-id")
+    assert exc.value.status_code == 502
+    assert exc.value.detail == "Unable to mark message as read (Gmail returned HTTP 403)"

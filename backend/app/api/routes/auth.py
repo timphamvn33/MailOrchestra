@@ -22,7 +22,7 @@ from app.core.security import (
 from app.db.database import get_db
 
 router = APIRouter(prefix="/api/auth", tags=["authentication"])
-GMAIL_SCOPE = "https://www.googleapis.com/auth/gmail.readonly"
+GMAIL_SCOPE = "https://www.googleapis.com/auth/gmail.modify"
 TOKEN_URL = "https://oauth2.googleapis.com/token"
 
 
