@@ -1,5 +1,8 @@
 import asyncio
 import base64
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import parse_qs, urlparse
 
 import httpx
@@ -17,6 +20,9 @@ from sqlalchemy.orm import Session
 
 @pytest.fixture
 def configured(monkeypatch, tmp_path):
+    from app.integration.gmail import client as gmail_client
+
+    monkeypatch.setattr(gmail_client, "_unread_cache", {})
     monkeypatch.setenv("DATABASE_URL", f"sqlite:///{(tmp_path / 'test.db').as_posix()}")
     monkeypatch.setenv("APP_ORIGIN", "http://localhost:5173")
     monkeypatch.setenv("GOOGLE_CLIENT_ID", "client-id")
@@ -28,6 +34,10 @@ def configured(monkeypatch, tmp_path):
     get_engine.cache_clear()
     init_db()
     yield
+    with gmail_client._unread_cache_lock:
+        for _, _, timer in gmail_client._unread_cache.values():
+            timer.cancel()
+        gmail_client._unread_cache.clear()
     get_engine().dispose()
     get_engine.cache_clear()
     get_settings.cache_clear()
@@ -163,16 +173,179 @@ def test_unread_gmail_requests_and_pagination(configured, monkeypatch):
             return httpx.Response(200, json={"data": encoded("The body")})
         return httpx.Response(200, json={"id": "m1", "payload": {"mimeType": "text/plain", "body": {"attachmentId": "part"}}})
 
-    real_client = httpx.Client
     monkeypatch.setattr(gmail_client, "_token_cache", {})
-    monkeypatch.setattr(gmail_client.httpx, "Client", lambda **kwargs: real_client(transport=httpx.MockTransport(respond), **kwargs))
     from app.core.security import encrypt
-    with real_client(transport=httpx.MockTransport(respond)) as client:
+    with httpx.Client(transport=httpx.MockTransport(respond)) as client:
         monkeypatch.setattr(gmail_client, "_http", client)
-        result = gmail_client.get_unread(GmailCredential(user_id=1, encrypted_refresh_token=encrypt("stored-token")), "next")
+        credential = GmailCredential(user_id=1, encrypted_refresh_token=encrypt("stored-token"))
+        result = gmail_client.get_unread(credential, "next")
+        assert gmail_client.get_unread(credential, "next") == result
     assert result["messages"][0]["body"] == "The body"
     assert result["next_page_token"] == "later"
     assert len(calls) == 4
+    assert sum(request.url.host == "oauth2.googleapis.com" for request in calls) == 1
+
+
+def test_unread_fetches_all_messages_with_bounded_concurrency(configured, monkeypatch):
+    from app.integration.gmail import client as gmail_client
+
+    monkeypatch.setattr(gmail_client, "_get_access_token", lambda credential: "access")
+    lock = threading.Lock()
+    barrier = threading.Barrier(5)
+    active = 0
+    peak = 0
+    requested = []
+
+    def respond(request):
+        nonlocal active, peak
+        if request.url.path.endswith("/messages"):
+            return httpx.Response(200, json={"messages": [{"id": str(i)} for i in range(12)]})
+        message_id = request.url.path.rsplit("/", 1)[-1]
+        with lock:
+            requested.append(message_id)
+            active += 1
+            peak = max(peak, active)
+        try:
+            if int(message_id) < 5:
+                barrier.wait(timeout=5)
+        finally:
+            with lock:
+                active -= 1
+        return httpx.Response(200, json={"id": message_id})
+
+    with httpx.Client(transport=httpx.MockTransport(respond)) as client:
+        monkeypatch.setattr(gmail_client, "_http", client)
+        result = gmail_client.get_unread(GmailCredential(user_id=1, encrypted_refresh_token="credential"))
+    assert peak == 5
+    assert set(requested) == {str(i) for i in range(12)}
+    assert len(result["messages"]) == 12
+
+
+def test_unread_cache_isolated_and_expires(configured, monkeypatch):
+    from app.integration.gmail import client as gmail_client
+
+    monkeypatch.setattr(gmail_client, "_get_access_token", lambda credential: "access")
+    monkeypatch.setattr(gmail_client, "_unread_cache_ttl", 0.15)
+    calls = []
+
+    def respond(request):
+        calls.append(request)
+        return httpx.Response(200, json={"messages": []})
+
+    first = GmailCredential(user_id=1, encrypted_refresh_token="credential-1")
+    second = GmailCredential(user_id=2, encrypted_refresh_token="credential-2")
+    with httpx.Client(transport=httpx.MockTransport(respond)) as client:
+        monkeypatch.setattr(gmail_client, "_http", client)
+        page = gmail_client.get_unread(first)
+        page["messages"].append({"id": "modified-by-caller"})
+        assert gmail_client.get_unread(first)["messages"] == []
+        gmail_client.get_unread(second)
+        gmail_client.get_unread(first, page_token="next")
+        gmail_client.get_unread(first, start_date="2026-01-01")
+        first.encrypted_refresh_token = "reconnected"
+        gmail_client.get_unread(first)
+        assert len(calls) == 5
+        time.sleep(0.2)
+        assert not gmail_client._unread_cache
+        gmail_client.get_unread(first)
+        assert len(calls) == 6
+
+
+@pytest.mark.parametrize("operation", ["mark_as_read", "mark_as_unread", "delete_email", "archive_email", "star_email"])
+def test_unread_cache_invalidated_after_message_actions(configured, monkeypatch, operation):
+    from app.integration.gmail import client as gmail_client
+
+    monkeypatch.setattr(gmail_client, "_get_access_token", lambda credential: "access")
+    calls = []
+
+    def respond(request):
+        calls.append(request)
+        if request.method == "GET":
+            return httpx.Response(200, json={"messages": []})
+        return httpx.Response(200, json={})
+
+    real_client = httpx.Client
+    credential = GmailCredential(user_id=1, encrypted_refresh_token="credential")
+    other = GmailCredential(user_id=2, encrypted_refresh_token="other")
+    with real_client(transport=httpx.MockTransport(respond)) as shared:
+        monkeypatch.setattr(gmail_client, "_http", shared)
+        monkeypatch.setattr(gmail_client.httpx, "Client", lambda **kwargs: real_client(transport=httpx.MockTransport(respond)))
+        gmail_client.get_unread(credential)
+        gmail_client.get_unread(other)
+        getattr(gmail_client, operation)(credential, "m1")
+        gmail_client.get_unread(credential)
+        gmail_client.get_unread(other)
+    assert sum(request.method == "GET" for request in calls) == 3
+
+
+def test_unread_fetch_started_before_action_does_not_repopulate_cache(configured, monkeypatch):
+    from app.integration.gmail import client as gmail_client
+
+    monkeypatch.setattr(gmail_client, "_get_access_token", lambda credential: "access")
+    listing_started = threading.Event()
+    release_listing = threading.Event()
+    listings = []
+
+    def respond(request):
+        if request.method == "POST":
+            return httpx.Response(200, json={})
+        listings.append(request)
+        if len(listings) == 1:
+            listing_started.set()
+            assert release_listing.wait(timeout=5)
+        return httpx.Response(200, json={"messages": []})
+
+    credential = GmailCredential(user_id=1, encrypted_refresh_token="credential")
+    with httpx.Client(transport=httpx.MockTransport(respond)) as client:
+        monkeypatch.setattr(gmail_client, "_http", client)
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            future = executor.submit(gmail_client.get_unread, credential)
+            try:
+                assert listing_started.wait(timeout=5)
+                gmail_client.mark_as_read(credential, "m1")
+            finally:
+                release_listing.set()
+            future.result(timeout=5)
+        gmail_client.get_unread(credential)
+    assert len(listings) == 2
+
+
+@pytest.mark.parametrize("failure_point", ["listing", "detail", "attachment"])
+@pytest.mark.parametrize("status", [401, 500])
+def test_unread_gmail_errors_do_not_return_success(configured, monkeypatch, failure_point, status):
+    from fastapi import HTTPException
+    from app.core.security import encrypt
+    from app.integration.gmail import client as gmail_client
+
+    def respond(request):
+        if request.url.host == "oauth2.googleapis.com":
+            return httpx.Response(200, json={"access_token": "access"})
+        if request.url.path.endswith("/messages"):
+            point = "listing"
+        elif request.url.path.endswith("/attachments/part"):
+            point = "attachment"
+        else:
+            point = "detail"
+        if point == failure_point:
+            return httpx.Response(status, json={"error": "sensitive upstream detail"})
+        if point == "listing":
+            return httpx.Response(200, json={"messages": [{"id": "m1"}]})
+        if point == "detail":
+            return httpx.Response(200, json={
+                "id": "m1", "payload": {"mimeType": "text/plain", "body": {"attachmentId": "part"}},
+            })
+        return httpx.Response(200, json={"data": encoded("The body")})
+
+    monkeypatch.setattr(gmail_client, "_token_cache", {})
+    credential = GmailCredential(user_id=1, encrypted_refresh_token=encrypt("stored-token"))
+    with httpx.Client(transport=httpx.MockTransport(respond)) as client:
+        monkeypatch.setattr(gmail_client, "_http", client)
+        with pytest.raises(HTTPException) as exc:
+            gmail_client.get_unread(credential)
+    assert exc.value.status_code == (401 if status == 401 else 502)
+    assert "sensitive upstream detail" not in exc.value.detail
+    if status == 401:
+        assert str(credential.user_id) not in gmail_client._token_cache
 
 
 def test_mark_as_read_removes_unread_label(configured, monkeypatch):

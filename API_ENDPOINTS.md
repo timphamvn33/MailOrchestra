@@ -10,6 +10,16 @@
 
 Retrieve unread emails with optional filtering and sorting.
 
+Message details are fetched with at most five requests in parallel per backend
+process. Results are cached in memory for up to 30 seconds, separately by user,
+connected Gmail credential, filters, and page. Message actions invalidate that
+user's cached pages in the handling process. Changes made directly in Gmail may
+take up to 30 seconds to appear.
+
+The cache is process-local: in multi-worker or multi-instance deployments, an
+action on one process does not invalidate another process's cache, which can
+remain stale until its 30-second expiry.
+
 **Query Parameters:**
 - `sort` (string, optional): Sort order - `"latest"` (newest first) or `"oldest"` (oldest first). Default: `"latest"`
 - `start_date` (string, optional): Filter by start date in `YYYY-MM-DD` format (inclusive)
