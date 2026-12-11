@@ -47,6 +47,7 @@ function App() {
   const [password, setPassword] = useState('')
   const [messages, setMessages] = useState<Email[]>([])
   const [starringMessages, setStarringMessages] = useState<string[]>([])
+  const [deletingMessages, setDeletingMessages] = useState<string[]>([])
   const [nextPage, setNextPage] = useState<string | null>(null)
   const [sort, setSort] = useState<'latest' | 'oldest'>('latest')
   const [startDate, setStartDate] = useState('')
@@ -159,12 +160,13 @@ function App() {
 
   async function deleteMessage(messageId: string) {
     setError('')
+    setDeletingMessages(previous => [...previous, messageId])
     try {
       await api<{ success: boolean }>(`/api/gmail/messages/${messageId}`, { method: 'DELETE' }, handleUnauthorized)
-      setMessages(messages.filter(m => m.id !== messageId))
+      setMessages(previous => previous.filter(m => m.id !== messageId))
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to delete message')
-    }
+      setError(err instanceof Error ? err.message : 'Unable to move message to Trash')
+    } finally { setDeletingMessages(previous => previous.filter(id => id !== messageId)) }
   }
 
   async function markAsRead(messageId: string) {
@@ -314,7 +316,7 @@ function App() {
                           <button onClick={() => void markAsUnread(message.id)} title="Mark as unread" className={`${actionButton} text-slate-500 hover:text-blue-600`}><Mail size={18} /></button>
                           <button onClick={() => void archiveMessage(message.id)} title="Archive" className={`${actionButton} text-slate-500 hover:text-yellow-600`}><Archive size={18} /></button>
                           <button onClick={() => void starMessage(message)} disabled={starringMessages.includes(message.id)} title={message.starred ? 'Unstar' : 'Star'} aria-label={message.starred ? 'Unstar message' : 'Star message'} aria-pressed={message.starred} className={`${actionButton} ${message.starred ? 'text-yellow-500' : 'text-slate-500 hover:text-yellow-500'} disabled:opacity-50`}><Star size={18} fill={message.starred ? 'currentColor' : 'none'} /></button>
-                          <button onClick={() => void deleteMessage(message.id)} title="Delete" className={`${actionButton} text-slate-500 hover:text-red-600`}><Trash2 size={18} /></button>
+                          <button onClick={() => void deleteMessage(message.id)} disabled={deletingMessages.includes(message.id)} title="Move to Trash" aria-label="Move message to Trash" className={`${actionButton} text-slate-500 hover:text-red-600 disabled:opacity-50`}><Trash2 size={18} /></button>
                         </div>
                       </div>
                     </article>

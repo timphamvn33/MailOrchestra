@@ -253,6 +253,51 @@ def test_unread_cache_isolated_and_expires(configured, monkeypatch):
         assert len(calls) == 6
 
 
+@pytest.mark.parametrize("status", [200, 302, 401, 403, 429, 500])
+def test_delete_message_moves_to_trash_and_reports_errors(configured, monkeypatch, status):
+    from fastapi import HTTPException
+    from app.integration.gmail import client as gmail_client
+
+    monkeypatch.setattr(gmail_client, "_get_access_token", lambda credential: "access")
+    credential = GmailCredential(user_id=1, encrypted_refresh_token="credential")
+
+    def respond(request):
+        assert request.method == "POST"
+        assert request.url.path.endswith("/messages/message-id/trash")
+        assert request.headers["authorization"] == "Bearer access"
+        assert request.content == b""
+        return httpx.Response(status, json={"error": "sensitive upstream detail"})
+
+    with httpx.Client(transport=httpx.MockTransport(respond)) as client:
+        monkeypatch.setattr(gmail_client, "_http", client)
+        if status == 200:
+            assert gmail_client.delete_email(credential, "message-id") == {
+                "success": True, "message_id": "message-id",
+            }
+        else:
+            with pytest.raises(HTTPException) as exc:
+                gmail_client.delete_email(credential, "message-id")
+            assert exc.value.status_code == {302: 502, 401: 401, 403: 403, 429: 429, 500: 502}[status]
+            assert "sensitive upstream detail" not in exc.value.detail
+
+
+@pytest.mark.parametrize(("error", "status"), [(httpx.ReadTimeout, 504), (httpx.ConnectError, 502)])
+def test_delete_message_reports_network_errors(configured, monkeypatch, error, status):
+    from fastapi import HTTPException
+    from app.integration.gmail import client as gmail_client
+
+    monkeypatch.setattr(gmail_client, "_get_access_token", lambda credential: "access")
+
+    def respond(request):
+        raise error("network failure", request=request)
+
+    with httpx.Client(transport=httpx.MockTransport(respond)) as client:
+        monkeypatch.setattr(gmail_client, "_http", client)
+        with pytest.raises(HTTPException) as exc:
+            gmail_client.delete_email(GmailCredential(user_id=1, encrypted_refresh_token="credential"), "message-id")
+    assert exc.value.status_code == status
+
+
 @pytest.mark.parametrize("operation", ["mark_as_read", "mark_as_unread", "delete_email", "archive_email", "star_email"])
 def test_unread_cache_invalidated_after_message_actions(configured, monkeypatch, operation):
     from app.integration.gmail import client as gmail_client

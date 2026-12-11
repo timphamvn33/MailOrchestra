@@ -257,29 +257,35 @@ def mark_as_unread(credential: GmailCredential, message_id: str) -> dict:
 
 
 def delete_email(credential: GmailCredential, message_id: str) -> dict:
-    """Delete a message permanently."""
+    """Move a message to Gmail Trash."""
+    token = _get_access_token(credential)
     try:
-        token = _get_access_token(credential)
-        headers = {"Authorization": f"Bearer {token}"}
-        
-        with httpx.Client(timeout=60) as client:
-            response = client.delete(
-                f"{GMAIL_API}/messages/{message_id}",
-                headers=headers,
-            )
-            if response.status_code == 401:
-                raise HTTPException(status_code=401, detail="Gmail authorization expired; reconnect Gmail")
-            response.raise_for_status()
-            return {"success": True, "message_id": message_id}
-    except HTTPException:
-        raise
-    except Exception as exc:
-        import traceback
-        print(f"ERROR in delete_email: {type(exc).__name__}: {exc}")
-        traceback.print_exc()
-        raise HTTPException(status_code=502, detail=f"Unable to delete message: {str(exc)}") from exc
+        response = _http.post(
+            f"{GMAIL_API}/messages/{message_id}/trash",
+            headers={"Authorization": f"Bearer {token}"},
+        )
+    except httpx.TimeoutException as exc:
+        raise HTTPException(status_code=504, detail="Gmail took too long to respond") from exc
+    except httpx.RequestError as exc:
+        logger.error("Gmail trash request failed (%s)", type(exc).__name__)
+        raise HTTPException(status_code=502, detail="Unable to reach Gmail") from exc
     finally:
         _invalidate_unread_cache(credential.user_id)
+
+    if response.status_code == 401:
+        with _token_lock:
+            cached = _token_cache.get(str(credential.user_id))
+            if cached and cached[1] == token:
+                _token_cache.pop(str(credential.user_id), None)
+        raise HTTPException(status_code=401, detail="Gmail authorization expired; reconnect Gmail")
+    if response.status_code == 403:
+        raise HTTPException(status_code=403, detail="Gmail denied access; check permissions or reconnect Gmail")
+    if response.status_code == 429:
+        raise HTTPException(status_code=429, detail="Gmail rate limit hit, try again shortly")
+    if not response.is_success:
+        logger.error("Gmail trash request failed with HTTP %s", response.status_code)
+        raise HTTPException(status_code=502, detail="Unable to move message to Trash")
+    return {"success": True, "message_id": message_id}
 
 
 def archive_email(credential: GmailCredential, message_id: str) -> dict:

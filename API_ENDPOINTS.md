@@ -91,7 +91,7 @@ Mark a single message as unread.
 ### 4. Delete Message
 **DELETE** `/messages/{message_id}`
 
-Delete a message permanently.
+Move a message to Gmail Trash. This does not permanently delete it.
 
 **Parameters:**
 - `message_id` (path, required): The Gmail message ID

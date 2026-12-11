@@ -77,7 +77,7 @@ def delete_message(
     session: LoginSession = Depends(current_session),
     db: Session = Depends(get_db),
 ):
-    """Delete a message permanently."""
+    """Move a message to Gmail Trash."""
     credential = db.get(GmailCredential, session.user_id)
     if credential is None:
         raise HTTPException(status_code=400, detail="Connect Gmail first")
