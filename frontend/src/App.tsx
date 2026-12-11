@@ -48,6 +48,7 @@ function App() {
   const [messages, setMessages] = useState<Email[]>([])
   const [starringMessages, setStarringMessages] = useState<string[]>([])
   const [deletingMessages, setDeletingMessages] = useState<string[]>([])
+  const [archivingMessages, setArchivingMessages] = useState<string[]>([])
   const [nextPage, setNextPage] = useState<string | null>(null)
   const [sort, setSort] = useState<'latest' | 'oldest'>('latest')
   const [startDate, setStartDate] = useState('')
@@ -124,6 +125,7 @@ function App() {
     setError('')
     try {
       const params = new URLSearchParams()
+      params.append('inbox_only', 'true')
       if (token) params.append('page_token', token)
       params.append('sort', sort)
       if (startDate) params.append('start_date', startDate)
@@ -173,7 +175,7 @@ function App() {
     setError('')
     try {
       await api<{ success: boolean }>(`/api/gmail/messages/${messageId}/read`, { method: 'POST' }, handleUnauthorized)
-      setMessages(messages.filter(m => m.id !== messageId))
+      setMessages(previous => previous.filter(m => m.id !== messageId))
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to mark as read')
     }
@@ -190,12 +192,13 @@ function App() {
 
   async function archiveMessage(messageId: string) {
     setError('')
+    setArchivingMessages(previous => [...previous, messageId])
     try {
       await api<{ success: boolean }>(`/api/gmail/messages/${messageId}/archive`, { method: 'POST' }, handleUnauthorized)
-      setMessages(messages.filter(m => m.id !== messageId))
+      setMessages(previous => previous.filter(m => m.id !== messageId))
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to archive message')
-    }
+    } finally { setArchivingMessages(previous => previous.filter(id => id !== messageId)) }
   }
 
   async function starMessage(message: Email) {
@@ -222,7 +225,7 @@ function App() {
       </header>
       <section className="mt-14">
         <h1 className="text-3xl font-semibold tracking-tight">Your inbox, orchestrated.</h1>
-        <p className="mt-3 text-slate-600">Connect Gmail to read and prepare your unread emails for analysis. Your messages remain unread.</p>
+        <p className="mt-3 text-slate-600">Connect Gmail to read and prepare your unread inbox emails for analysis. Your messages remain unread.</p>
         {error && <p role="alert" className="mt-5 rounded-lg bg-red-50 p-3 text-sm text-red-800">{error}</p>}
         {loading ? <p className="mt-8">Loading account...</p> : !account ? (
           <form onSubmit={event => void submitAccount(event)} className="mt-8 grid max-w-sm gap-4 rounded-2xl border border-slate-200 bg-white p-6">
@@ -239,14 +242,14 @@ function App() {
             <p className="text-sm text-slate-600">Signed in as {account.email}</p>
             <div className="mt-4 flex flex-wrap items-center gap-3">
               <button className={button} disabled={busy || loadingMessages} onClick={() => void connect()}>{account.gmail_connected ? 'Reconnect Gmail' : 'Connect Gmail'}</button>
-              {account.gmail_connected && <button className={button} disabled={busy || loadingMessages} onClick={() => void loadMessages()}><Inbox className="mr-2 inline" size={16} />Load unread email</button>}
+              {account.gmail_connected && <button className={button} disabled={busy || loadingMessages || archivingMessages.length > 0} onClick={() => void loadMessages()}><Inbox className="mr-2 inline" size={16} />Load unread inbox email</button>}
             </div>
             
             {/* Filter and Sort Controls */}
             {account.gmail_connected && messages.length > 0 && (
               <div className="mt-6 rounded-lg border border-slate-200 bg-slate-50 p-4">
                 <h3 className="mb-4 text-sm font-semibold text-slate-700">Filter & Sort</h3>
-                <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                <fieldset disabled={archivingMessages.length > 0} className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
                   {/* Sort */}
                   <label className="grid gap-1 text-sm">
                     <span className="font-medium text-slate-600">Sort by</span>
@@ -291,7 +294,7 @@ function App() {
                       Clear filters
                     </button>
                   </div>
-                </div>
+                </fieldset>
               </div>
             )}
             
@@ -314,7 +317,7 @@ function App() {
                         <div className="flex gap-2 ml-4">
                           <button onClick={() => void markAsRead(message.id)} title="Mark as read" className={`${actionButton} text-slate-500 hover:text-indigo-600`}><MailOpen size={18} /></button>
                           <button onClick={() => void markAsUnread(message.id)} title="Mark as unread" className={`${actionButton} text-slate-500 hover:text-blue-600`}><Mail size={18} /></button>
-                          <button onClick={() => void archiveMessage(message.id)} title="Archive" className={`${actionButton} text-slate-500 hover:text-yellow-600`}><Archive size={18} /></button>
+                          <button onClick={() => void archiveMessage(message.id)} disabled={archivingMessages.includes(message.id)} title="Archive" aria-label="Archive message" className={`${actionButton} text-slate-500 hover:text-yellow-600 disabled:opacity-50`}><Archive size={18} /></button>
                           <button onClick={() => void starMessage(message)} disabled={starringMessages.includes(message.id)} title={message.starred ? 'Unstar' : 'Star'} aria-label={message.starred ? 'Unstar message' : 'Star message'} aria-pressed={message.starred} className={`${actionButton} ${message.starred ? 'text-yellow-500' : 'text-slate-500 hover:text-yellow-500'} disabled:opacity-50`}><Star size={18} fill={message.starred ? 'currentColor' : 'none'} /></button>
                           <button onClick={() => void deleteMessage(message.id)} disabled={deletingMessages.includes(message.id)} title="Move to Trash" aria-label="Move message to Trash" className={`${actionButton} text-slate-500 hover:text-red-600 disabled:opacity-50`}><Trash2 size={18} /></button>
                         </div>
@@ -324,7 +327,7 @@ function App() {
                 )}
               </div>
             )}
-            {!loadingMessages && nextPage && <button className={`${button} mt-5`} disabled={busy || loadingMessages} onClick={() => void loadMessages(nextPage)}>Load more</button>}
+            {!loadingMessages && nextPage && <button className={`${button} mt-5`} disabled={busy || loadingMessages || archivingMessages.length > 0} onClick={() => void loadMessages(nextPage)}>Load more</button>}
           </div>
         )}
       </section>

@@ -23,13 +23,14 @@ def unread(
     sort: str = Query(default="latest", pattern="^(latest|oldest)$"),
     start_date: str | None = Query(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$"),
     end_date: str | None = Query(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$"),
+    inbox_only: bool = Query(default=False),
     session: LoginSession = Depends(current_session),
     db: Session = Depends(get_db),
 ):
     credential = db.get(GmailCredential, session.user_id)
     if credential is None:
         raise HTTPException(status_code=400, detail="Connect Gmail first")
-    return get_unread(credential, page_token, sort, start_date, end_date)
+    return get_unread(credential, page_token, sort, start_date, end_date, inbox_only)
 
 
 @router.post("/messages/{message_id}/read")

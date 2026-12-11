@@ -25,6 +25,9 @@ remain stale until its 30-second expiry.
 - `start_date` (string, optional): Filter by start date in `YYYY-MM-DD` format (inclusive)
 - `end_date` (string, optional): Filter by end date in `YYYY-MM-DD` format (inclusive)
 - `page_token` (string, optional): Pagination token for fetching next page
+- `inbox_only` (boolean, optional): Restrict results to the inbox, excluding archived messages. Default: `false`.
+
+The web inbox sets `inbox_only=true` so archived messages do not reappear after reloading.
 
 **Example:**
 ```

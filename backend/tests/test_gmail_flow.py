@@ -188,6 +188,70 @@ def test_unread_gmail_requests_and_pagination(configured, monkeypatch):
     assert sum(request.url.host == "oauth2.googleapis.com" for request in calls) == 1
 
 
+def test_archived_unread_message_is_excluded_from_inbox_view(configured, monkeypatch):
+    from app.integration.gmail import client as gmail_client
+
+    monkeypatch.setattr(gmail_client, "_get_access_token", lambda credential: "access")
+    in_inbox = True
+    queries = []
+
+    def respond(request):
+        nonlocal in_inbox
+        if request.method == "POST":
+            assert request.url.path.endswith("/messages/m1/modify")
+            assert request.content == b'{"removeLabelIds":["INBOX"]}'
+            in_inbox = False
+            return httpx.Response(200, json={"id": "m1"})
+        if request.url.path.endswith("/messages"):
+            query = request.url.params["q"]
+            queries.append(query)
+            visible = in_inbox or "in:inbox" not in query
+            return httpx.Response(200, json={"messages": [{"id": "m1"}] if visible else []})
+        return httpx.Response(200, json={"id": "m1"})
+
+    real_client = httpx.Client
+    credential = GmailCredential(user_id=1, encrypted_refresh_token="credential")
+    with real_client(transport=httpx.MockTransport(respond)) as client:
+        monkeypatch.setattr(gmail_client, "_http", client)
+        monkeypatch.setattr(gmail_client.httpx, "Client", lambda **kwargs: real_client(transport=httpx.MockTransport(respond)))
+        assert len(gmail_client.get_unread(credential, inbox_only=True)["messages"]) == 1
+        gmail_client.archive_email(credential, "m1")
+        assert gmail_client.get_unread(credential, inbox_only=True)["messages"] == []
+        assert len(gmail_client.get_unread(credential)["messages"]) == 1
+    assert queries == ["is:unread in:inbox", "is:unread in:inbox", "is:unread"]
+
+
+def test_unread_route_passes_inbox_filter(configured, monkeypatch):
+    from app.core.security import User
+
+    calls = []
+
+    def get_unread(credential, page_token, sort, start_date, end_date, inbox_only):
+        calls.append(inbox_only)
+        return {"messages": [], "next_page_token": None, "total_count": 0}
+
+    monkeypatch.setattr("app.api.routes.gmail.get_unread", get_unread)
+
+    async def run():
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://localhost:5173") as client:
+            response = await client.post(
+                "/api/auth/signup",
+                json={"email": "inbox@example.com", "password": "a-strong-password"},
+                headers={"Origin": "http://localhost:5173"},
+            )
+            assert response.status_code == 201
+            with Session(get_engine()) as db:
+                user = db.scalar(select(User).where(User.email == "inbox@example.com"))
+                assert user is not None
+                db.add(GmailCredential(user_id=user.id, encrypted_refresh_token="credential"))
+                db.commit()
+            assert (await client.get("/api/gmail/unread", params={"inbox_only": "true"})).status_code == 200
+            assert (await client.get("/api/gmail/unread")).status_code == 200
+
+    asyncio.run(run())
+    assert calls == [True, False]
+
+
 def test_unread_fetches_all_messages_with_bounded_concurrency(configured, monkeypatch):
     from app.integration.gmail import client as gmail_client
 

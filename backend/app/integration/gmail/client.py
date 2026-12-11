@@ -31,8 +31,8 @@ _message_workers = ThreadPoolExecutor(max_workers=5, thread_name_prefix="gmail-m
 # Maximum age in seconds from the start of the Gmail fetch, and maximum pages per process.
 _unread_cache_ttl = 30
 _unread_cache_max_entries = 32
-# Key: (user ID, encrypted refresh token, page token, sort, start date, end date).
-_UnreadCacheKey = tuple[int, str, str | None, str, str | None, str | None]
+# Key: (user ID, encrypted refresh token, page token, sort, start date, end date, inbox only).
+_UnreadCacheKey = tuple[int, str, str | None, str, str | None, str | None, bool]
 # Value: (monotonic expiration time, unread page response, timer that removes the entry).
 _unread_cache: dict[_UnreadCacheKey, tuple[float, dict, threading.Timer]] = {}
 # Protects entries and the generation counter from concurrent access.
@@ -115,10 +115,11 @@ def get_unread(
     sort: str = "latest",
     start_date: str | None = None,
     end_date: str | None = None,
+    inbox_only: bool = False,
 ) -> dict:
     token = _get_access_token(credential)
     headers = {"Authorization": f"Bearer {token}"}
-    key = (credential.user_id, credential.encrypted_refresh_token, page_token, sort, start_date, end_date)
+    key = (credential.user_id, credential.encrypted_refresh_token, page_token, sort, start_date, end_date, inbox_only)
     with _unread_cache_lock:
         entry = _unread_cache.get(key)
         if entry and entry[0] > time.monotonic():
@@ -129,6 +130,8 @@ def get_unread(
         expires_at = time.monotonic() + _unread_cache_ttl
 
     query_parts = ["is:unread"]
+    if inbox_only:
+        query_parts.append("in:inbox")
     if start_date:
         query_parts.append(f"after:{start_date}")
     if end_date:
