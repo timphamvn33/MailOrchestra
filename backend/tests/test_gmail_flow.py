@@ -126,7 +126,7 @@ def encoded(text):
 
 def test_preprocess_alternative_html_and_attachments():
     message = {
-        "id": "123", "snippet": "Preview",
+        "id": "123", "snippet": "Preview", "labelIds": ["UNREAD", "STARRED"],
         "payload": {
             "mimeType": "multipart/mixed",
             "headers": [
@@ -146,8 +146,10 @@ def test_preprocess_alternative_html_and_attachments():
     result = preprocess_message(message, lambda attachment_id: encoded("Hello  there\n> old reply"))
     assert result == {
         "id": "123", "sender": "Sender <sender@example.com>", "subject": "Hello",
-        "date": "Wed, 2 Dec 2026 10:00:00 +0000", "snippet": "Preview", "body": "Hello there",
+        "date": "Wed, 2 Dec 2026 10:00:00 +0000", "snippet": "Preview", "body": "Hello there", "starred": True,
     }
+    message["labelIds"] = ["UNREAD"]
+    assert preprocess_message(message, lambda _: "")["starred"] is False
     message["payload"]["parts"] = [{"mimeType": "text/html", "body": {"data": encoded(
         "<p>Hi &amp; welcome</p><script>hidden()</script><blockquote>old reply</blockquote>"
     )}}]

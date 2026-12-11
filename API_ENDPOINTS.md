@@ -41,7 +41,8 @@ GET /api/gmail/unread?sort=latest&start_date=2024-01-01&end_date=2024-12-31
       "subject": "...",
       "date": "...",
       "snippet": "...",
-      "body": "..."
+      "body": "...",
+      "starred": true
     }
   ],
   "next_page_token": "...",

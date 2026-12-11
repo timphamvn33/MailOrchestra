@@ -51,7 +51,7 @@ def extract_body(part: dict[str, Any], get_attachment: Callable[[str], str]) -> 
     return text_from_html(body) if mime == "text/html" else body
 
 
-def preprocess_message(message: dict[str, Any], get_attachment: Callable[[str], str]) -> dict[str, str]:
+def preprocess_message(message: dict[str, Any], get_attachment: Callable[[str], str]) -> dict[str, str | bool]:
     payload = message.get("payload", {})
     headers = {h["name"].lower(): h["value"] for h in payload.get("headers", [])}
     lines = extract_body(payload, get_attachment).replace("\r\n", "\n").replace("\r", "\n").split("\n")
@@ -64,4 +64,5 @@ def preprocess_message(message: dict[str, Any], get_attachment: Callable[[str], 
         "date": headers.get("date", ""),
         "snippet": message.get("snippet", ""),
         "body": text[:100_000],
+        "starred": "STARRED" in message.get("labelIds", []),
     }

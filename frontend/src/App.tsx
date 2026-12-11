@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { Inbox, Sparkles, Trash2, Archive, Star, Mail, MailOpen } from 'lucide-react'
 
 type Account = { email: string; gmail_connected: boolean }
-type Email = { id: string; sender: string; subject: string; date: string; snippet: string; body: string }
+type Email = { id: string; sender: string; subject: string; date: string; snippet: string; body: string; starred: boolean }
 type EmailPage = { messages: Email[]; next_page_token: string | null }
 
 async function api<T>(path: string, init?: RequestInit, onUnauthorized?: () => void): Promise<T> {
@@ -46,6 +46,7 @@ function App() {
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [messages, setMessages] = useState<Email[]>([])
+  const [starringMessages, setStarringMessages] = useState<string[]>([])
   const [nextPage, setNextPage] = useState<string | null>(null)
   const [sort, setSort] = useState<'latest' | 'oldest'>('latest')
   const [startDate, setStartDate] = useState('')
@@ -195,13 +196,15 @@ function App() {
     }
   }
 
-  async function starMessage(messageId: string) {
+  async function starMessage(message: Email) {
     setError('')
+    setStarringMessages(previous => [...previous, message.id])
     try {
-      await api<{ success: boolean; starred: boolean }>(`/api/gmail/messages/${messageId}/star?starred=true`, { method: 'POST' }, handleUnauthorized)
+      const result = await api<{ success: boolean; starred: boolean }>(`/api/gmail/messages/${message.id}/star?starred=${!message.starred}`, { method: 'POST' }, handleUnauthorized)
+      setMessages(previous => previous.map(item => item.id === message.id ? { ...item, starred: result.starred } : item))
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to star message')
-    }
+      setError(err instanceof Error ? err.message : 'Unable to update star')
+    } finally { setStarringMessages(previous => previous.filter(id => id !== message.id)) }
   }
 
   const button = 'rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-50'
@@ -310,7 +313,7 @@ function App() {
                           <button onClick={() => void markAsRead(message.id)} title="Mark as read" className={`${actionButton} text-slate-500 hover:text-indigo-600`}><MailOpen size={18} /></button>
                           <button onClick={() => void markAsUnread(message.id)} title="Mark as unread" className={`${actionButton} text-slate-500 hover:text-blue-600`}><Mail size={18} /></button>
                           <button onClick={() => void archiveMessage(message.id)} title="Archive" className={`${actionButton} text-slate-500 hover:text-yellow-600`}><Archive size={18} /></button>
-                          <button onClick={() => void starMessage(message.id)} title="Star" className={`${actionButton} text-slate-500 hover:text-yellow-500`}><Star size={18} /></button>
+                          <button onClick={() => void starMessage(message)} disabled={starringMessages.includes(message.id)} title={message.starred ? 'Unstar' : 'Star'} aria-label={message.starred ? 'Unstar message' : 'Star message'} aria-pressed={message.starred} className={`${actionButton} ${message.starred ? 'text-yellow-500' : 'text-slate-500 hover:text-yellow-500'} disabled:opacity-50`}><Star size={18} fill={message.starred ? 'currentColor' : 'none'} /></button>
                           <button onClick={() => void deleteMessage(message.id)} title="Delete" className={`${actionButton} text-slate-500 hover:text-red-600`}><Trash2 size={18} /></button>
                         </div>
                       </div>
