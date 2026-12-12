@@ -1,12 +1,13 @@
 import { useEffect, useState } from 'react'
 import { Inbox, Sparkles, Trash2, Archive, Star, Mail, MailOpen, Bot, ChevronDown } from 'lucide-react'
 import LandingPage, { agentCards, RobotIllustration } from './LandingPage'
+import ClassifyEmails from './ClassifyEmails'
 
 type Account = { email: string; gmail_connected: boolean }
 type Email = { id: string; sender: string; subject: string; date: string; snippet: string; body: string; starred: boolean }
 type EmailPage = { messages: Email[]; next_page_token: string | null }
 
-const agents = ['Analysis category', 'Manage the bills', 'Manage the appointments', 'Q/A'] as const
+const agents = ['Classify Emails', 'Manage The Bills', 'Manage the Appointments', 'Q/A'] as const
 type Page = 'Emails' | (typeof agents)[number]
 
 async function api<T>(path: string, init?: RequestInit, onUnauthorized?: () => void): Promise<T> {
@@ -422,7 +423,7 @@ function App() {
             {!loadingMessages && nextPage && <button className={`${button} mt-5`} disabled={busy || loadingMessages || archivingMessages.length > 0} onClick={() => void loadMessages(nextPage)}>Load more</button>}
           </div>
         )}
-      </section> : (
+      </section> : page === 'Classify Emails' ? <ClassifyEmails /> : (
         <section className="mt-14">
           <h1 className="text-3xl font-semibold tracking-tight">{page}</h1>
           <p className="mt-3 text-slate-600">This agent is not available yet.</p>
