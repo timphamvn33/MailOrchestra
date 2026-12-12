@@ -72,6 +72,13 @@ def current_session(request: Request, db: Session = Depends(get_db)) -> LoginSes
         raise HTTPException(status_code=401, detail="Sign in required")
     return session
 
+def get_current_user(request: Request, db: Session = Depends(get_db)) -> User:
+    token = request.cookies.get("mailorchestra_session")
+    session = db.get(LoginSession, digest(token)) if token else None
+    if session is None or session.expires_at <= now():
+        raise HTTPException(status_code=401, detail="Sign in required")
+    return db.get(User, session.user_id) if session else None
+
 
 def set_session_cookie(response, token: str):
     response.set_cookie(

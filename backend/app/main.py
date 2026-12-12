@@ -3,7 +3,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
-from app.api.routes import auth, gmail
+from app.api.routes import auth, gmail, classify
 from app.core.config import get_settings
 from app.db.database import init_db
 
@@ -45,3 +45,4 @@ def health():
 
 app.include_router(auth.router)
 app.include_router(gmail.router)
+app.include_router(classify.router)

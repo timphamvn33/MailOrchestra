@@ -27,6 +27,7 @@ interface ClassifiedEmail {
 
 interface ClassifyResponse {
   results?: ClassifiedEmail[]
+  failed?: number
 }
 
 async function api<T>(path: string, init?: RequestInit, onUnauthorized?: () => void): Promise<T> {
@@ -51,11 +52,13 @@ export default function ClassifyEmails() {
   const [results, setResults] = useState<ClassifiedEmail[]>([])
   const [hasSearched, setHasSearched] = useState(false)
   const [error, setError] = useState('')
+  const [failedCount, setFailedCount] = useState(0)
 
-    const handleSend = async () => {
+  const handleSend = async () => {
     if (!prompt.trim() || loading) return
     setLoading(true)
     setError('')
+    setFailedCount(0)
     setHasSearched(false)
 
     try {
@@ -66,6 +69,7 @@ export default function ClassifyEmails() {
       })
 
       setResults(data.results || [])
+      setFailedCount(data.failed ?? 0)
       setHasSearched(true)
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not connect to the classification API.')
@@ -118,6 +122,12 @@ export default function ClassifyEmails() {
           {error && (
             <div className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">
               {error}
+            </div>
+          )}
+
+          {failedCount > 0 && (
+            <div role="alert" className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-800">
+              {failedCount} {failedCount === 1 ? 'email' : 'emails'} could not be classified, so results may be incomplete.
             </div>
           )}
 
