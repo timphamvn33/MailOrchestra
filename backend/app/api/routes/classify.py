@@ -80,10 +80,23 @@ async def classify_unread_emails(
                     _classification_cache[cache_key] = classification
             except Exception as exc:
                 failed += 1
-                print(f"CLASSIFY ERROR for message {msg_id}: {type(exc).__name__}")
+                import traceback
+                print(f"CLASSIFY ERROR for message {msg_id}: {type(exc).__name__}: {str(exc)}")
+                traceback.print_exc()
                 return None
 
         if classification.get("matches_prompt"):
+            # Auto-add classified emails to RAG corpus (lazy import to avoid circular dependency)
+            try:
+                from app.agents.agent1_email_analysis.corpus_builder import add_email_to_corpus
+                add_email_to_corpus(
+                    subject=subject,
+                    body=body,
+                    category=str(classification["category"])
+                )
+            except Exception as e:
+                print(f"Warning: Failed to add email to corpus: {e}")
+
             return {
                 "id": msg_id,
                 "subject": subject or "(No subject)",
