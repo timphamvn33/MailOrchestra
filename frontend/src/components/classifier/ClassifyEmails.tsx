@@ -1,22 +1,24 @@
 import { Bot, CheckCircle2, Loader2, Send, Sparkles } from 'lucide-react'
 import { useState } from 'react'
+import { EmailClassifierWelcome } from "./ClassifyEmailsWelcome";
+import { getCategoryColor } from './ClassifyEmailsCategoryColors';
+// const suggestions = [
+//   'Find urgent emails that need my attention',
+//   'Show me billing and payment emails',
+//   'Identify potentially suspicious emails',
+// ]
 
-const suggestions = [
-  'Find urgent emails that need my attention',
-  'Show me billing and payment emails',
-  'Identify potentially suspicious emails',
-]
+// const categoryColors: Record<string, string> = {
+//   urgent: 'bg-red-100 text-red-700 border-red-200',
+//   scam: 'bg-amber-100 text-amber-800 border-amber-200',
+//   billing: 'bg-emerald-100 text-emerald-700 border-emerald-200',
+//   appointment: 'bg-blue-100 text-blue-700 border-blue-200',
+//   work: 'bg-indigo-100 text-indigo-700 border-indigo-200',
+//   personal: 'bg-purple-100 text-purple-700 border-purple-200',
+//   promotion: 'bg-slate-100 text-slate-700 border-slate-200',
+//   other: 'bg-gray-100 text-gray-700 border-gray-200',
+// }
 
-const categoryColors: Record<string, string> = {
-  urgent: 'bg-red-100 text-red-700 border-red-200',
-  scam: 'bg-amber-100 text-amber-800 border-amber-200',
-  billing: 'bg-emerald-100 text-emerald-700 border-emerald-200',
-  appointment: 'bg-blue-100 text-blue-700 border-blue-200',
-  work: 'bg-indigo-100 text-indigo-700 border-indigo-200',
-  personal: 'bg-purple-100 text-purple-700 border-purple-200',
-  promotion: 'bg-slate-100 text-slate-700 border-slate-200',
-  other: 'bg-gray-100 text-gray-700 border-gray-200',
-}
 
 interface ClassifiedEmail {
   id: string | number
@@ -72,7 +74,20 @@ export default function ClassifyEmails() {
   const [error, setError] = useState('')
   const [failedCount, setFailedCount] = useState(0)
   const [progress, setProgress] = useState<{ done: number; total: number } | null>(null)
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  // const colorClass = categoryColors[category.trim().toLowerCase()] ?? categoryColors.other;
 
+  const handleSubmit = async (overridePrompt?: string) => {
+    const text = (overridePrompt ?? prompt).trim();
+    if (!text || isSubmitting) return;
+
+    setIsSubmitting(true);
+    try {
+      // Send `text` to your backend endpoint
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
   const handleSend = async () => {
     if (!prompt.trim() || loading) return
     setLoading(true)
@@ -128,22 +143,12 @@ export default function ClassifyEmails() {
             <div className="rounded-xl bg-indigo-100 p-2 text-indigo-700">
               <Sparkles size={18} aria-hidden="true" />
             </div>
-            <div className="max-w-2xl rounded-2xl rounded-tl-sm border border-slate-200 bg-white p-4 text-sm leading-6 text-slate-700">
-              <p>Hi! Tell me how you would like to organize your emails. I can classify them by intent, topic, urgency, billing, or possible scam risk.</p>
-              <p className="mt-3 font-medium text-slate-900">Try a prompt:</p>
-              <div className="mt-2 flex flex-wrap gap-2">
-                {suggestions.map(suggestion => (
-                  <button
-                    key={suggestion}
-                    type="button"
-                    onClick={() => setPrompt(suggestion)}
-                    className="rounded-full border border-indigo-200 px-3 py-1 text-left text-xs font-medium text-indigo-700 hover:bg-indigo-50"
-                  >
-                    {suggestion}
-                  </button>
-                ))}
-              </div>
-            </div>
+              <EmailClassifierWelcome
+                suggestions={["Find urgent emails from today", "Check for suspicious billing emails"]}
+                setPrompt={setPrompt}
+                onSubmit={handleSubmit}
+                isSubmitting={isSubmitting}
+              />
           </div>
 
           {error && (
@@ -183,10 +188,10 @@ export default function ClassifyEmails() {
                   </div>
                   <span
                     className={`shrink-0 rounded-full border px-2.5 py-0.5 text-xs font-semibold capitalize ${
-                      categoryColors[item.category] || categoryColors.other
+                      getCategoryColor(item.category)
                     }`}
                   >
-                    {item.category}
+                    {item.category.replace(/_/g, ' ')}
                   </span>
                 </div>
               ))}

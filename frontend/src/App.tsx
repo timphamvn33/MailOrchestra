@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Inbox, Sparkles, Trash2, Archive, Star, Mail, MailOpen, Bot, ChevronDown } from 'lucide-react'
 import LandingPage, { agentCards, RobotIllustration } from './LandingPage'
-import ClassifyEmails from './ClassifyEmails'
+import ClassifyEmails from './components/classifier/ClassifyEmails'
 
 type Account = { email: string; gmail_connected: boolean }
 type Email = { id: string; sender: string; subject: string; date: string; snippet: string; body: string; starred: boolean }
