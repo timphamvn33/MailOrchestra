@@ -25,25 +25,43 @@ interface ClassifiedEmail {
   category: string
 }
 
-interface ClassifyResponse {
-  results?: ClassifiedEmail[]
-  failed?: number
-}
+type ClassifyEvent =
+  | { type: 'start'; total: number }
+  | { type: 'progress'; done: number; total: number; result: ClassifiedEmail | null }
+  | { type: 'done'; filter: string; count: number; failed: number }
+  | { type: 'error'; detail: string }
 
-async function api<T>(path: string, init?: RequestInit, onUnauthorized?: () => void): Promise<T> {
-  const response = await fetch(path, { credentials: 'include', ...init })
-  if (response.status === 401) {
-    if (onUnauthorized) onUnauthorized()
-    throw new Error('Session expired. Please sign in again.')
-  }
+async function streamClassification(prompt: string, onEvent: (event: ClassifyEvent) => void): Promise<void> {
+  const response = await fetch('/api/classify/stream', {
+    method: 'POST',
+    credentials: 'include',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ prompt }),
+  })
+  if (response.status === 401) throw new Error('Session expired. Please sign in again.')
   if (!response.ok) {
     const body: unknown = await response.json().catch(() => null)
     const detail = typeof body === 'object' && body !== null && 'detail' in body && typeof body.detail === 'string'
       ? body.detail : `Request failed (${response.status})`
     throw new Error(detail)
   }
-  if (response.status === 204) return undefined as T
-  return response.json() as Promise<T>
+  if (!response.body) throw new Error('Streaming is not supported by this browser.')
+
+  // The server sends one JSON event per line (NDJSON); a chunk may hold several lines or end mid-line.
+  const reader = response.body.getReader()
+  const decoder = new TextDecoder()
+  let buffer = ''
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) break
+    buffer += decoder.decode(value, { stream: true })
+    const lines = buffer.split('\n')
+    buffer = lines.pop() ?? ''
+    for (const line of lines) {
+      if (line.trim()) onEvent(JSON.parse(line) as ClassifyEvent)
+    }
+  }
+  if (buffer.trim()) onEvent(JSON.parse(buffer) as ClassifyEvent)
 }
 
 export default function ClassifyEmails() {
@@ -53,6 +71,7 @@ export default function ClassifyEmails() {
   const [hasSearched, setHasSearched] = useState(false)
   const [error, setError] = useState('')
   const [failedCount, setFailedCount] = useState(0)
+  const [progress, setProgress] = useState<{ done: number; total: number } | null>(null)
 
   const handleSend = async () => {
     if (!prompt.trim() || loading) return
@@ -60,21 +79,29 @@ export default function ClassifyEmails() {
     setError('')
     setFailedCount(0)
     setHasSearched(false)
+    setResults([])
+    setProgress(null)
 
     try {
-      const data = await api<ClassifyResponse>('/api/classify', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ prompt }),
+      await streamClassification(prompt, event => {
+        if (event.type === 'start') {
+          setProgress({ done: 0, total: event.total })
+        } else if (event.type === 'progress') {
+          setProgress({ done: event.done, total: event.total })
+          const result = event.result
+          if (result) setResults(current => [...current, result])
+        } else if (event.type === 'done') {
+          setFailedCount(event.failed)
+          setHasSearched(true)
+        } else {
+          throw new Error(event.detail)
+        }
       })
-
-      setResults(data.results || [])
-      setFailedCount(data.failed ?? 0)
-      setHasSearched(true)
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not connect to the classification API.')
     } finally {
       setLoading(false)
+      setProgress(null)
     }
   }
 
@@ -135,6 +162,12 @@ export default function ClassifyEmails() {
             <div className="rounded-xl border border-slate-200 bg-white p-4 text-sm text-slate-600">
               No emails matched that category.
             </div>
+          )}
+
+          {loading && progress && progress.total > 0 && (
+            <p role="status" className="text-sm text-slate-500">
+              Checked {progress.done} of {progress.total} emails...
+            </p>
           )}
 
           {results.length > 0 && (
