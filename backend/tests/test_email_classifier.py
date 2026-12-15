@@ -12,6 +12,11 @@ def result(category="other", is_urgent=False, matches_prompt=True):
     return json.dumps({"category": category, "is_urgent": is_urgent, "matches_prompt": matches_prompt})
 
 
+@pytest.fixture(autouse=True)
+def no_vector_db(monkeypatch):
+    monkeypatch.setattr(classifier, "_default_corpus_manager", classifier.CorpusManager(use_vector_db=False))
+
+
 @pytest.fixture
 def gemini(monkeypatch):
     monkeypatch.setenv("GEMINI_API_KEY", "test-key")

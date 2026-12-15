@@ -20,7 +20,7 @@ from sqlalchemy.orm import Session
 
 @pytest.fixture
 def configured(monkeypatch, tmp_path):
-    from app.integration.gmail import client as gmail_client
+    from backend.app.integration.gmail.client import client as gmail_client
 
     monkeypatch.setattr(gmail_client, "_unread_cache", {})
     monkeypatch.setenv("DATABASE_URL", f"sqlite:///{(tmp_path / 'test.db').as_posix()}")
@@ -157,7 +157,7 @@ def test_preprocess_alternative_html_and_attachments():
 
 
 def test_unread_gmail_requests_and_pagination(configured, monkeypatch):
-    from app.integration.gmail import client as gmail_client
+    from backend.app.integration.gmail.client import client as gmail_client
 
     calls = []
 
@@ -189,7 +189,7 @@ def test_unread_gmail_requests_and_pagination(configured, monkeypatch):
 
 
 def test_archived_unread_message_is_excluded_from_inbox_view(configured, monkeypatch):
-    from app.integration.gmail import client as gmail_client
+    from backend.app.integration.gmail.client import client as gmail_client
 
     monkeypatch.setattr(gmail_client, "_get_access_token", lambda credential: "access")
     in_inbox = True
@@ -253,7 +253,7 @@ def test_unread_route_passes_inbox_filter(configured, monkeypatch):
 
 
 def test_unread_fetches_all_messages_with_bounded_concurrency(configured, monkeypatch):
-    from app.integration.gmail import client as gmail_client
+    from backend.app.integration.gmail.client import client as gmail_client
 
     monkeypatch.setattr(gmail_client, "_get_access_token", lambda credential: "access")
     lock = threading.Lock()
@@ -288,7 +288,7 @@ def test_unread_fetches_all_messages_with_bounded_concurrency(configured, monkey
 
 
 def test_unread_cache_isolated_and_expires(configured, monkeypatch):
-    from app.integration.gmail import client as gmail_client
+    from backend.app.integration.gmail.client import client as gmail_client
 
     monkeypatch.setattr(gmail_client, "_get_access_token", lambda credential: "access")
     monkeypatch.setattr(gmail_client, "_unread_cache_ttl", 0.15)
@@ -320,7 +320,7 @@ def test_unread_cache_isolated_and_expires(configured, monkeypatch):
 @pytest.mark.parametrize("status", [200, 302, 401, 403, 429, 500])
 def test_delete_message_moves_to_trash_and_reports_errors(configured, monkeypatch, status):
     from fastapi import HTTPException
-    from app.integration.gmail import client as gmail_client
+    from backend.app.integration.gmail.client import client as gmail_client
 
     monkeypatch.setattr(gmail_client, "_get_access_token", lambda credential: "access")
     credential = GmailCredential(user_id=1, encrypted_refresh_token="credential")
@@ -348,7 +348,7 @@ def test_delete_message_moves_to_trash_and_reports_errors(configured, monkeypatc
 @pytest.mark.parametrize(("error", "status"), [(httpx.ReadTimeout, 504), (httpx.ConnectError, 502)])
 def test_delete_message_reports_network_errors(configured, monkeypatch, error, status):
     from fastapi import HTTPException
-    from app.integration.gmail import client as gmail_client
+    from backend.app.integration.gmail.client import client as gmail_client
 
     monkeypatch.setattr(gmail_client, "_get_access_token", lambda credential: "access")
 
@@ -364,7 +364,7 @@ def test_delete_message_reports_network_errors(configured, monkeypatch, error, s
 
 @pytest.mark.parametrize("operation", ["mark_as_read", "mark_as_unread", "delete_email", "archive_email", "star_email"])
 def test_unread_cache_invalidated_after_message_actions(configured, monkeypatch, operation):
-    from app.integration.gmail import client as gmail_client
+    from backend.app.integration.gmail.client import client as gmail_client
 
     monkeypatch.setattr(gmail_client, "_get_access_token", lambda credential: "access")
     calls = []
@@ -390,7 +390,7 @@ def test_unread_cache_invalidated_after_message_actions(configured, monkeypatch,
 
 
 def test_unread_fetch_started_before_action_does_not_repopulate_cache(configured, monkeypatch):
-    from app.integration.gmail import client as gmail_client
+    from backend.app.integration.gmail.client import client as gmail_client
 
     monkeypatch.setattr(gmail_client, "_get_access_token", lambda credential: "access")
     listing_started = threading.Event()
@@ -426,7 +426,7 @@ def test_unread_fetch_started_before_action_does_not_repopulate_cache(configured
 def test_unread_gmail_errors_do_not_return_success(configured, monkeypatch, failure_point, status):
     from fastapi import HTTPException
     from app.core.security import encrypt
-    from app.integration.gmail import client as gmail_client
+    from backend.app.integration.gmail.client import client as gmail_client
 
     def respond(request):
         if request.url.host == "oauth2.googleapis.com":
@@ -460,7 +460,7 @@ def test_unread_gmail_errors_do_not_return_success(configured, monkeypatch, fail
 
 
 def test_mark_as_read_removes_unread_label(configured, monkeypatch):
-    from app.integration.gmail import client as gmail_client
+    from backend.app.integration.gmail.client import client as gmail_client
 
     monkeypatch.setattr(gmail_client, "_get_access_token", lambda credential: "access")
 
@@ -479,7 +479,7 @@ def test_mark_as_read_removes_unread_label(configured, monkeypatch):
 
 def test_gmail_access_token_refreshes_after_reconnect(configured, monkeypatch):
     from app.core.security import encrypt
-    from app.integration.gmail import client as gmail_client
+    from backend.app.integration.gmail.client import client as gmail_client
 
     requests = []
 
@@ -501,7 +501,7 @@ def test_gmail_access_token_refreshes_after_reconnect(configured, monkeypatch):
 
 def test_mark_as_read_reports_gmail_status_without_response_body(configured, monkeypatch):
     from fastapi import HTTPException
-    from app.integration.gmail import client as gmail_client
+    from backend.app.integration.gmail.client import client as gmail_client
 
     monkeypatch.setattr(gmail_client, "_get_access_token", lambda credential: "access")
 

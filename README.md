@@ -35,7 +35,7 @@ An inbox assistant built with FastAPI, React, and PostgreSQL. Users can create a
 ```bash
 cd backend
 python -m venv .venv
-source .venv/bin/activate  # On Windows PowerShell: .\.venv\Scripts\Activate.ps1
+source .venv/Scripts/activate
 pip install -e .
 uvicorn app.main:app --reload
 ```

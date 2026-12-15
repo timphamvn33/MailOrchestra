@@ -8,12 +8,23 @@ from app.core.config import get_settings
 from app.db.database import init_db
 
 
+def _warm_up_rag() -> None:
+    # The first embedding loads the local ONNX model (~3s); do it now instead of on the first request.
+    from app.agents.agent1_email_analysis.classifier import _get_corpus_manager
+
+    try:
+        _get_corpus_manager().search("warm up")
+    except Exception as e:
+        print(f"Warning: RAG warm-up failed: {e}")
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     settings = get_settings()
     # Initialize database tables on startup
     import threading
     threading.Thread(target=init_db, daemon=True).start()
+    threading.Thread(target=_warm_up_rag, daemon=True).start()
     yield
 
 

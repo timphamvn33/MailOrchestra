@@ -4,9 +4,8 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
-from datetime import datetime
 from fastapi import HTTPException
-
+from app.integration.gmail.client.dto.unread_msg_dto import fetch_unread_dtos
 from app.api.routes.auth import TOKEN_URL
 from app.core.config import get_settings
 from app.core.security import GmailCredential, decrypt
@@ -197,6 +196,50 @@ def get_unread(
             _unread_cache[key] = (expires_at, deepcopy(page), timer)
             timer.start()
     return page
+
+
+def get_unread_dto(
+    credential: GmailCredential,
+    sort: str = "latest",
+    start_date: str | None = None,
+    end_date: str | None = None,
+    inbox_only: bool = False,
+    include_snippet: bool = True,
+    max_results: int | None = None,
+) -> list[dict]:
+    token = _get_access_token(credential)
+    try:
+        return fetch_unread_dtos(
+            http=_http,
+            workers=_message_workers,
+            gmail_api=GMAIL_API,
+            token=token,
+            sort=sort,
+            start_date=start_date,
+            end_date=end_date,
+            inbox_only=inbox_only,
+            include_snippet=include_snippet,
+            max_results=max_results,
+        )
+    except httpx.HTTPStatusError as exc:
+        if exc.response.status_code == 401:
+            with _token_lock:
+                cached = _token_cache.get(str(credential.user_id))
+                if cached and cached[1] == token:
+                    _token_cache.pop(str(credential.user_id), None)
+            raise HTTPException(
+                status_code=401,
+                detail="Gmail authorization expired; reconnect Gmail",
+            ) from exc
+        if exc.response.status_code == 429 or (
+            exc.response.status_code == 403 and "rateLimitExceeded" in exc.response.text
+        ):
+            raise HTTPException(status_code=429, detail="Gmail rate limit hit, try again in a minute") from exc
+        logger.error("Gmail metadata request failed with HTTP %s", exc.response.status_code)
+        raise HTTPException(status_code=502, detail="Unable to retrieve Gmail messages") from exc
+    except (httpx.RequestError, ValueError, KeyError) as exc:
+        logger.error("Unable to retrieve Gmail messages (%s)", type(exc).__name__)
+        raise HTTPException(status_code=502, detail="Unable to retrieve Gmail messages") from exc
 
 
 def mark_as_read(credential: GmailCredential, message_id: str) -> dict:

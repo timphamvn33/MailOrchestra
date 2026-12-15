@@ -3,7 +3,7 @@ from sqlalchemy.orm import Session
 
 from app.core.security import GmailCredential, LoginSession, current_session
 from app.db.database import get_db
-from app.integration.gmail.client import (
+from app.integration.gmail.client.client import (
     get_unread,
     mark_as_read,
     mark_as_unread,

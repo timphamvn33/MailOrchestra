@@ -86,7 +86,6 @@ def test_corpus_building():
         subject=test_email["subject"],
         body=test_email["body"],
         user_prompt="Find billing emails",
-        use_rag=True,  # Use RAG
     )
     print(f"   Subject: {test_email['subject']}")
     print(f"   Category: {result['category']}")
@@ -95,22 +94,21 @@ def test_corpus_building():
 
     # 5. Test WITHOUT RAG for comparison
     print("\n5. Testing Classification WITHOUT RAG (for comparison):")
-    result_no_rag = classify_email(
+    result_fast = classify_email(
         subject=test_email["subject"],
         body=test_email["body"],
-        user_prompt="Find billing emails",
-        use_rag=False,  # No RAG
+        user_prompt="billing",
     )
-    print(f"   Category: {result_no_rag['category']}")
-    print(f"   Is Urgent: {result_no_rag['is_urgent']}")
-    print(f"   Matches Prompt: {result_no_rag['matches_prompt']}")
+    print(f"   Category: {result_fast['category']}")
+    print(f"   Is Urgent: {result_fast['is_urgent']}")
+    print(f"   Matches Prompt: {result_fast['matches_prompt']}")
 
     print("\n" + "=" * 60)
     print("✓ TEST COMPLETE")
     print("=" * 60)
     print("\nCorpus files location:")
     print(f"  - Corpus data: {_get_corpus_manager().corpus_path}")
-    print(f"  - Vector DB: {Path(_get_corpus_manager().corpus_path).parent / 'chroma_db'}")
+    print(f"  - Vector DB: {_get_corpus_manager().persist_dir}")
     print("\nNext: Run your FastAPI app and use /api/classify endpoint")
     print("      Corpus will auto-build as you classify emails!")
 
