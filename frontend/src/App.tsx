@@ -5,7 +5,8 @@ import ClassifyEmails from './components/classifier/ClassifyEmails'
 import DashboardLayout from './components/DashboardLayout'
 import ProtectedRoute from './components/ProtectedRoute'
 import LoginPage from './pages/LoginPage'
-import MessagesPage, { type Email } from './pages/MessagesPage'
+import MessagesWorkspace from './pages/MessagesWorkspace'
+import {type Email} from './pages/MessagesPage'
 
 type Account = { email: string; gmail_connected: boolean }
 type EmailPage = { messages: Email[]; next_page_token: string | null }
@@ -341,7 +342,7 @@ function App() {
           <Route
             path="/messages"
             element={
-              <MessagesPage
+              <MessagesWorkspace
                 account={account!}
                 busy={busy}
                 loadingMessages={loadingMessages}

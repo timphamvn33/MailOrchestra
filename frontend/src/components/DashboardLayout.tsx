@@ -1,5 +1,5 @@
-import { useState } from 'react'
-import { Bot, ChevronDown, Inbox, Sparkles } from 'lucide-react'
+import { useEffect, useState } from 'react'
+import { Inbox, Menu, Sparkles, X } from 'lucide-react'
 import { NavLink, Outlet } from 'react-router-dom'
 
 type Account = {
@@ -19,11 +19,36 @@ const navLinkClass = ({ isActive }: { isActive: boolean }) =>
   }`
 
 export default function DashboardLayout({ account, busy, onLogout }: DashboardLayoutProps) {
-  const [agentsOpen, setAgentsOpen] = useState(true)
+  const [mobileNavOpen, setMobileNavOpen] = useState(false)
+
+  // Prevent background page scrolling when the drawer is open
+  useEffect(() => {
+    document.body.style.overflow = mobileNavOpen ? 'hidden' : ''
+    return () => {
+      document.body.style.overflow = ''
+    }
+  }, [mobileNavOpen])
+
+  const closeMobileNav = () => setMobileNavOpen(false)
+
+  const navItems = (
+    <>
+      <p className="mb-3 px-3 text-xs font-semibold uppercase tracking-wide text-slate-500">
+        Workspace
+      </p>
+
+      <nav aria-label="Main navigation" className="grid gap-1">
+        <NavLink to="/messages" onClick={closeMobileNav} className={navLinkClass}>
+          <Inbox size={18} aria-hidden="true" /> Messages
+        </NavLink>
+      </nav>
+    </>
+  )
 
   return (
-    <div className="min-h-screen w-full sm:flex">
-      <aside className="border-b border-slate-200 bg-white px-4 py-5 sm:min-h-screen sm:w-60 sm:shrink-0 sm:border-r sm:border-b-0 sm:px-4 sm:py-8">
+    <div className="min-h-screen w-full xl:flex xl:items-start">
+      {/* Large Desktop (>= 1280px): Sticky full-height sidebar */}
+      <aside className="hidden xl:sticky xl:top-0 xl:flex xl:h-screen xl:w-60 xl:shrink-0 xl:flex-col xl:overflow-y-auto xl:border-r xl:border-slate-200 xl:bg-white xl:px-4 xl:py-8">
         <div className="mb-8 flex items-center gap-3 px-3">
           <div className="rounded-xl bg-indigo-600 p-2 text-white">
             <Sparkles size={21} aria-hidden="true" />
@@ -31,47 +56,79 @@ export default function DashboardLayout({ account, busy, onLogout }: DashboardLa
           <span className="text-lg font-semibold">MailOrchestra</span>
         </div>
 
-        <p className="mb-3 px-3 text-xs font-semibold uppercase tracking-wide text-slate-500">
-          Workspace
-        </p>
-
-        <nav aria-label="Main navigation" className="grid gap-1">
-          <NavLink to="/messages" className={navLinkClass}>
-            <Inbox size={18} aria-hidden="true" /> Messages
-          </NavLink>
-
-          <button
-            type="button"
-            aria-expanded={agentsOpen}
-            aria-controls="agent-navigation"
-            onClick={() => setAgentsOpen(open => !open)}
-            className="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left text-sm font-medium text-slate-700 hover:bg-slate-100"
-          >
-            <Bot size={18} aria-hidden="true" />
-            Agents
-            <ChevronDown
-              size={16}
-              aria-hidden="true"
-              className={`ml-auto transition-transform ${agentsOpen ? 'rotate-180' : ''}`}
-            />
-          </button>
-
-          <ul id="agent-navigation" hidden={!agentsOpen} className="space-y-1 pl-4">
-            <li>
-              <NavLink to="/agents/classify-emails" className={navLinkClass}>
-                Classify Emails
-              </NavLink>
-            </li>
-          </ul>
-        </nav>
+        {navItems}
       </aside>
 
-      <main className="min-h-screen min-w-0 flex-1 px-4 py-8 sm:px-10 sm:py-10">
-        <header className="mb-8 flex items-center justify-between gap-4">
-          <p className="min-w-0 truncate text-sm text-slate-600">{account.email}</p>
+      {/* Mobile, iPad & Narrow Windows (< 1280px): Slide-over overlay drawer */}
+      {mobileNavOpen && (
+        <div
+          className="fixed inset-0 z-50 flex xl:hidden"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Workspace navigation"
+        >
+          {/* Backdrop */}
+          <div
+            className="fixed inset-0 bg-slate-900/50 backdrop-blur-xs"
+            onClick={closeMobileNav}
+          />
+
+          {/* Drawer panel */}
+          <div className="relative z-10 flex w-72 max-w-[85vw] flex-col overflow-y-auto bg-white px-4 py-6 shadow-2xl">
+            <div className="mb-6 flex items-center justify-between px-2">
+              <div className="flex items-center gap-3">
+                <div className="rounded-xl bg-indigo-600 p-2 text-white">
+                  <Sparkles size={20} aria-hidden="true" />
+                </div>
+                <span className="text-lg font-semibold">MailOrchestra</span>
+              </div>
+              <button
+                type="button"
+                aria-label="Close navigation menu"
+                onClick={closeMobileNav}
+                className="rounded-lg p-2 text-slate-500 hover:bg-slate-100 hover:text-slate-700"
+              >
+                <X size={20} />
+              </button>
+            </div>
+
+            {navItems}
+          </div>
+        </div>
+      )}
+
+      {/* Main Content Area */}
+      <main className="min-h-screen min-w-0 flex-1 px-4 pb-8 sm:px-8 xl:px-10">
+        {/* Sticky top header across ALL screen sizes */}
+        <header className="sticky top-0 z-30 -mx-4 mb-6 flex items-center justify-between gap-4 border-b border-slate-200/80 bg-white/90 px-4 py-3.5 backdrop-blur-md sm:-mx-8 sm:px-8 xl:-mx-10 xl:mb-8 xl:px-10">
+          <div className="flex min-w-0 items-center gap-3">
+            {/* Hamburger trigger for mobile, iPad & narrow screens (< 1280px) */}
+            <button
+              type="button"
+              aria-label="Open navigation menu"
+              aria-expanded={mobileNavOpen}
+              onClick={() => setMobileNavOpen(true)}
+              className="shrink-0 rounded-lg border border-slate-200 bg-white p-2 text-slate-700 hover:bg-slate-100 xl:hidden"
+            >
+              <Menu size={20} />
+            </button>
+
+            {/* Brand mark when sidebar is collapsed (< 1280px) */}
+            <div className="flex items-center gap-2 xl:hidden">
+              <div className="rounded-lg bg-indigo-600 p-1.5 text-white">
+                <Sparkles size={16} aria-hidden="true" />
+              </div>
+              <span className="font-semibold text-slate-900">MailOrchestra</span>
+            </div>
+
+            <p className="hidden min-w-0 truncate text-sm text-slate-600 sm:block">
+              {account.email}
+            </p>
+          </div>
+
           <button
             type="button"
-            className="shrink-0 text-sm font-medium text-indigo-700 disabled:opacity-50"
+            className="shrink-0 text-sm font-medium text-indigo-700 hover:text-indigo-800 disabled:opacity-50"
             disabled={busy}
             onClick={() => void onLogout()}
           >

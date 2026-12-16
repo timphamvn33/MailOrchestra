@@ -1,3 +1,4 @@
+
 import { type ChangeEvent, useState } from "react";
 
 type Audience = "personal" | "team";
@@ -85,7 +86,7 @@ export function EmailClassifierWelcome({
   isSubmitting = false,
 }: EmailClassifierWelcomeProps) {
   const [audience, setAudience] = useState<Audience | "">("");
-  const [selectedCategory, setSelectedCategory] = useState<string>("");
+  const [selectedCategory, setSelectedCategory] = useState("");
 
   const categories = audience ? CLASSIFICATION_CATEGORIES[audience] : [];
 
@@ -101,7 +102,9 @@ export function EmailClassifierWelcome({
     const match = categories.find((item) => item.label === label);
     if (!match || isSubmitting) return;
 
-    const scopeLabel = audience === "personal" ? "personal inbox" : "team / business inbox";
+    const scopeLabel =
+      audience === "personal" ? "personal inbox" : "team / business inbox";
+
     const nextPrompt = `Find emails in my ${scopeLabel} matching "${match.label}" (${match.description}).`;
 
     setPrompt(nextPrompt);
@@ -109,23 +112,27 @@ export function EmailClassifierWelcome({
   };
 
   return (
-    <div className="max-w-2xl rounded-2xl rounded-tl-sm border border-slate-200 bg-white p-4 text-sm leading-6 text-slate-700">
-      <p>
-        Hi! Tell me how you would like to organize your emails. I can classify them by intent,
-        topic, urgency, billing, or possible scam risk.
+    <div className="w-full min-w-0 max-w-full overflow-hidden rounded-xl rounded-tl-sm border border-slate-200 bg-white p-3 text-sm leading-5 text-slate-700 sm:rounded-2xl sm:rounded-tl-sm sm:p-4 sm:leading-6">
+      <p className="break-words">
+        Hi! Tell me how you would like to organize your emails. I can classify
+        them by intent, topic, urgency, billing, or possible scam risk.
       </p>
 
-      <div className="mt-3 space-y-3">
-        <div>
-          <label htmlFor="classification-audience" className="block font-medium text-slate-900">
+      <div className="mt-3 space-y-3 sm:mt-4">
+        <div className="min-w-0">
+          <label
+            htmlFor="classification-audience"
+            className="block text-xs font-semibold text-slate-900 sm:text-sm"
+          >
             Classify emails for
           </label>
+
           <select
             id="classification-audience"
             value={audience}
             onChange={handleAudienceChange}
             disabled={isSubmitting}
-            className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-700 focus:border-indigo-500 focus:outline-none disabled:cursor-not-allowed disabled:bg-slate-100"
+            className="mt-1.5 block w-full min-w-0 max-w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-700 outline-none transition focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100 disabled:cursor-not-allowed disabled:bg-slate-100"
           >
             <option value="">Select inbox type (optional)</option>
             <option value="personal">Personal inbox</option>
@@ -134,41 +141,62 @@ export function EmailClassifierWelcome({
         </div>
 
         {audience && (
-          <div>
-            <label htmlFor="classification-category" className="block font-medium text-slate-900">
+          <div className="min-w-0">
+            <label
+              htmlFor="classification-category"
+              className="block text-xs font-semibold text-slate-900 sm:text-sm"
+            >
               Classification category
             </label>
+
             <select
               id="classification-category"
               value={selectedCategory}
               onChange={handleCategoryChange}
               disabled={isSubmitting}
-              className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-700 focus:border-indigo-500 focus:outline-none disabled:cursor-not-allowed disabled:bg-slate-100"
+              className="mt-1.5 block w-full min-w-0 max-w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-700 outline-none transition focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100 disabled:cursor-not-allowed disabled:bg-slate-100"
             >
               <option value="">Select a category (optional)</option>
               {categories.map((category) => (
                 <option key={category.label} value={category.label}>
-                  {category.label} — {category.description}
+                  {category.label}
                 </option>
               ))}
             </select>
+
+            {selectedCategory && (
+              <p className="mt-2 break-words rounded-lg bg-slate-50 p-2 text-xs leading-5 text-slate-600">
+                {
+                  categories.find((item) => item.label === selectedCategory)
+                    ?.description
+                }
+              </p>
+            )}
           </div>
         )}
       </div>
 
-      <p className="mt-3 font-medium text-slate-900">Try a prompt:</p>
-      <div className="mt-2 flex flex-wrap gap-2">
-        {suggestions.map((suggestion) => (
-          <button
-            key={suggestion}
-            type="button"
-            onClick={() => setPrompt(suggestion)}
-            className="rounded-full border border-indigo-200 px-3 py-1 text-left text-xs font-medium text-indigo-700 hover:bg-indigo-50"
-          >
-            {suggestion}
-          </button>
-        ))}
-      </div>
+      {suggestions.length > 0 && (
+        <div className="mt-4 min-w-0 border-t border-slate-100 pt-3 sm:mt-5 sm:pt-4">
+          <p className="text-xs font-semibold text-slate-900 sm:text-sm">
+            Try a prompt:
+          </p>
+
+          <div className="mt-2 flex min-w-0 flex-wrap gap-2">
+            {suggestions.map((suggestion) => (
+              <button
+                key={suggestion}
+                type="button"
+                disabled={isSubmitting}
+                onClick={() => setPrompt(suggestion)}
+                className="max-w-full min-w-0 whitespace-normal break-words rounded-full border border-indigo-200 px-3 py-1.5 text-left text-xs font-medium leading-4 text-indigo-700 transition hover:bg-indigo-50 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {suggestion}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
     </div>
   );
 }
