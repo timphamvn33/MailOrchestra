@@ -2,6 +2,8 @@ import {
   ArrowRight, BarChart3, CalendarDays, Check, ChevronRight,
   FilePenLine, Inbox, Mail, MessageCircleQuestion, Play, ReceiptText, ShieldCheck, Sparkles,
 } from 'lucide-react'
+import Logo from './components/Logo'
+import { Link } from 'react-router-dom'
 
 type LandingPageProps = {
   onSignIn: () => void
@@ -9,7 +11,7 @@ type LandingPageProps = {
 }
 
 export const agentCards = [
-  { title: 'Email Analysis', description: 'Make sense of your inbox with categories and insights.', icon: Mail, color: 'bg-blue-100 text-blue-600' },
+  { title: 'Email Analysis', description: 'Make sense of your inbox with categories and insights.', icon: Mail, color: 'bg-blue-100 text-blue-600',href: '/messages', },
   { title: 'Bills', description: 'Keep an eye on due dates and payment information.', icon: ReceiptText, color: 'bg-emerald-100 text-emerald-600' },
   { title: 'Appointments', description: 'Bring important dates and commitments into focus.', icon: CalendarDays, color: 'bg-violet-100 text-violet-600' },
   { title: 'Helper Sender', description: 'Prepare thoughtful replies for your review.', icon: FilePenLine, color: 'bg-orange-100 text-orange-600' },
@@ -24,15 +26,6 @@ const questions = [
 
 const primaryButton = 'inline-flex min-h-11 items-center justify-center gap-2 rounded-full bg-indigo-600 px-6 py-3 text-sm font-semibold text-white shadow-lg shadow-indigo-200 transition-colors hover:bg-indigo-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600'
 const secondaryButton = 'inline-flex min-h-11 items-center justify-center gap-2 rounded-full border border-indigo-300 bg-white px-6 py-3 text-sm font-semibold text-indigo-700 transition-colors hover:bg-indigo-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600'
-
-function Logo() {
-  return (
-    <span className="inline-flex items-center gap-2.5 text-lg font-bold tracking-tight text-slate-900">
-      <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-indigo-600 text-white"><Sparkles size={21} aria-hidden="true" /></span>
-      Mail<span className="-ml-2.5 text-indigo-600">Orchestra</span>
-    </span>
-  )
-}
 
 export function RobotIllustration() {
   return (
@@ -154,13 +147,33 @@ function LandingPage({ onSignIn, onGetStarted }: LandingPageProps) {
               <p className="mt-2 text-sm font-medium text-indigo-700">AI agents are coming soon.</p>
             </div>
             <div className="mt-10 grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
-              {agentCards.map(agent => (
-                <article key={agent.title} className="rounded-2xl border border-indigo-100 bg-white p-5 shadow-sm transition-shadow hover:shadow-lg hover:shadow-indigo-100/70">
-                  <div className={`flex h-12 w-12 items-center justify-center rounded-2xl ${agent.color}`}><agent.icon size={22} aria-hidden="true" /></div>
-                  <h3 className="mt-5 font-semibold">{agent.title}</h3>
-                  <p className="mt-2 text-sm leading-6 text-slate-600">{agent.description}</p>
-                </article>
-              ))}
+              {agentCards.map(agent => {
+                const cardClasses = 'block rounded-2xl border border-indigo-100 bg-white p-5 shadow-sm transition-shadow hover:shadow-lg hover:shadow-indigo-100/70'
+
+                const content = (
+                  <>
+                    <div className={`flex h-12 w-12 items-center justify-center rounded-2xl ${agent.color}`}>
+                      <agent.icon size={22} aria-hidden="true" />
+                    </div>
+                    <h3 className="mt-5 font-semibold">{agent.title}</h3>
+                    <p className="mt-2 text-sm leading-6 text-slate-600">{agent.description}</p>
+                  </>
+                )
+
+                return agent.href ? (
+                  <Link
+                    key={agent.title}
+                    to={agent.href}
+                    className={`${cardClasses} focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600`}
+                  >
+                    {content}
+                  </Link>
+                ) : (
+                  <article key={agent.title} className={cardClasses}>
+                    {content}
+                  </article>
+                )
+              })}
             </div>
           </div>
         </section>

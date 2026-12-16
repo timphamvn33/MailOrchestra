@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
 import LandingPage from './LandingPage'
-import ClassifyEmails from './components/classifier/ClassifyEmails'
 import DashboardLayout from './components/DashboardLayout'
 import ProtectedRoute from './components/ProtectedRoute'
 import LoginPage from './pages/LoginPage'
 import MessagesWorkspace from './pages/MessagesWorkspace'
 import {type Email} from './pages/MessagesPage'
+import Logo from './components/Logo'
 
 type Account = { email: string; gmail_connected: boolean }
 type EmailPage = { messages: Email[]; next_page_token: string | null }
@@ -304,19 +304,8 @@ function App() {
           <div className="mx-auto min-h-screen w-full max-w-7xl px-4 py-8 sm:px-10 sm:py-16">
             <header className="mb-8 flex items-center justify-between gap-4">
               <div className="flex items-center gap-3">
-                <div className="rounded-xl bg-indigo-600 p-2 text-white">✦</div>
-                <span className="text-lg font-semibold">MailOrchestra</span>
+                <a onClick={() => navigate('/')} className="text-lg font-semibold cursor-pointer" aria-label="MailOrchestra home"><Logo /></a>
               </div>
-              <button
-                type="button"
-                className="text-sm text-indigo-700"
-                onClick={() => {
-                  setError('')
-                  navigate('/')
-                }}
-              >
-                Back to home
-              </button>
             </header>
             <LoginPage
               signup={signup}
@@ -387,8 +376,7 @@ function App() {
               />
             }
           />
-          <Route path="/agents/classify-emails" element={<ClassifyEmails />} />
-          <Route index element={<Navigate to="/messages" replace />} />
+          
         </Route>
       </Route>
 

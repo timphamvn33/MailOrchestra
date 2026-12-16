@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Inbox, Menu, Sparkles, X } from 'lucide-react'
-import { NavLink, Outlet } from 'react-router-dom'
+import { NavLink, Outlet, useNavigate } from 'react-router-dom'
+import Logo from './Logo'
 
 type Account = {
   email: string
@@ -19,6 +20,7 @@ const navLinkClass = ({ isActive }: { isActive: boolean }) =>
   }`
 
 export default function DashboardLayout({ account, busy, onLogout }: DashboardLayoutProps) {
+  const navigate = useNavigate()
   const [mobileNavOpen, setMobileNavOpen] = useState(false)
 
   // Prevent background page scrolling when the drawer is open
@@ -50,10 +52,11 @@ export default function DashboardLayout({ account, busy, onLogout }: DashboardLa
       {/* Large Desktop (>= 1280px): Sticky full-height sidebar */}
       <aside className="hidden xl:sticky xl:top-0 xl:flex xl:h-screen xl:w-60 xl:shrink-0 xl:flex-col xl:overflow-y-auto xl:border-r xl:border-slate-200 xl:bg-white xl:px-4 xl:py-8">
         <div className="mb-8 flex items-center gap-3 px-3">
-          <div className="rounded-xl bg-indigo-600 p-2 text-white">
+          {/* <div className="rounded-xl bg-indigo-600 p-2 text-white">
             <Sparkles size={21} aria-hidden="true" />
           </div>
-          <span className="text-lg font-semibold">MailOrchestra</span>
+          <span className="text-lg font-semibold">MailOrchestra</span> */}
+          <a onClick={() => navigate('/')} className="text-lg font-semibold cursor-pointer" aria-label="MailOrchestra home"><Logo /></a>
         </div>
 
         {navItems}
