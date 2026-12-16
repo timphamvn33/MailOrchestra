@@ -206,6 +206,11 @@ The objective is to build MailOrchestra as a secure, reliable, high-performance,
 6. Review code quality.
 7. Summarize changes and remaining issues.
 
+## 15. Session Context
+
+* **Start of task:** Before starting a new multi-file feature or refactor, read `SESSION_LOG.md` to understand recent file moves and active components instead of running `git log`.
+* **End of task:** When asked to "wrap up" or "update session log", update `SESSION_LOG.md` with any architectural changes, new endpoints, or directory moves from the current session, pruning outdated entries to keep the file under 25 lines.
+
 ## Important Rule
 
 Never rewrite existing functionality without
