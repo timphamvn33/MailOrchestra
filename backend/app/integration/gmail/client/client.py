@@ -25,7 +25,7 @@ _token_cache: dict[str, tuple[str, str, float]] = {}
 # Serializes token refreshes and protects invalidation by unread requests.
 _token_lock = threading.Lock()
 
-_message_workers = ThreadPoolExecutor(max_workers=5, thread_name_prefix="gmail-message")
+_message_workers = ThreadPoolExecutor(max_workers=10, thread_name_prefix="gmail-message")
 # Maximum age in seconds from the start of the Gmail fetch, and maximum pages per process.
 _unread_cache_ttl = 30
 # latest unread messages to fetch in days
@@ -162,22 +162,22 @@ def get_unread(
         response.raise_for_status()
         result = response.json()
 
+        print("response:", result["messages"][0] if "messages" in result and result["messages"] else None)
+
         def fetch_message(entry: dict) -> dict:
-            message_id = entry["id"]
             detail = _http.get(
-                f"{GMAIL_API}/messages/{message_id}",
+                f"{GMAIL_API}/messages/{entry['id']}",
                 params={
                     "format": "metadata",
                     "metadataHeaders": ["Subject", "From", "To", "Date"],
+                    "fields": "id,threadId,labelIds,snippet,internalDate,payload/headers",
                 },
                 headers=headers,
             )
             detail.raise_for_status()
             return preprocess_message(detail.json(), None)
-    
 
         raw_messages = result.get("messages", [])
-        print("Raw messages:", raw_messages[0])
         messages = list(_message_workers.map(fetch_message, raw_messages))
         messages.sort(key=lambda m: m.get("date", ""), reverse=sort == "latest")
     except httpx.HTTPStatusError as exc:
