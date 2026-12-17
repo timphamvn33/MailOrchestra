@@ -10,7 +10,6 @@ from app.api.routes.auth import TOKEN_URL
 from app.core.config import get_settings
 from app.core.security import GmailCredential, decrypt
 from app.integration.gmail.messages import preprocess_message
-
 GMAIL_API = "https://gmail.googleapis.com/gmail/v1/users/me"
 
 logger = logging.getLogger(__name__)
@@ -29,6 +28,8 @@ _token_lock = threading.Lock()
 _message_workers = ThreadPoolExecutor(max_workers=5, thread_name_prefix="gmail-message")
 # Maximum age in seconds from the start of the Gmail fetch, and maximum pages per process.
 _unread_cache_ttl = 30
+# latest unread messages to fetch in days
+UNREAD_MAX_AGE_DAYS = 30
 _unread_cache_max_entries = 32
 # Key: (user ID, encrypted refresh token, page token, sort, start date, end date, inbox only).
 _UnreadCacheKey = tuple[int, str, str | None, str, str | None, str | None, bool]
@@ -38,6 +39,7 @@ _unread_cache: dict[_UnreadCacheKey, tuple[float, dict, threading.Timer]] = {}
 _unread_cache_lock = threading.Lock()
 # Changes on invalidation so an older in-flight fetch cannot repopulate the cache.
 _unread_cache_generation = 0
+PAGE_SIZE = 25
 
 
 def _expire_unread_cache(key: _UnreadCacheKey, expires_at: float) -> None:
@@ -115,10 +117,21 @@ def get_unread(
     start_date: str | None = None,
     end_date: str | None = None,
     inbox_only: bool = False,
+    page_size: int = PAGE_SIZE,
 ) -> dict:
+    safe_page_size = max(1, min(page_size, 50))
     token = _get_access_token(credential)
     headers = {"Authorization": f"Bearer {token}"}
-    key = (credential.user_id, credential.encrypted_refresh_token, page_token, sort, start_date, end_date, inbox_only)
+    key = (
+        credential.user_id,
+        credential.encrypted_refresh_token,
+        page_token,
+        sort,
+        start_date,
+        end_date,
+        inbox_only,
+        safe_page_size,
+    )
     with _unread_cache_lock:
         entry = _unread_cache.get(key)
         if entry and entry[0] > time.monotonic():
@@ -128,7 +141,7 @@ def get_unread(
         generation = _unread_cache_generation
         expires_at = time.monotonic() + _unread_cache_ttl
 
-    query_parts = ["is:unread"]
+    query_parts = ["is:unread", f"newer_than:{UNREAD_MAX_AGE_DAYS}d"]
     if inbox_only:
         query_parts.append("in:inbox")
     if start_date:
@@ -138,7 +151,7 @@ def get_unread(
 
     params = {
         "q": " ".join(query_parts),
-        "maxResults": 25,
+        "maxResults": safe_page_size,
         "orderBy": "timestamp",
     }
     if page_token:
@@ -148,22 +161,24 @@ def get_unread(
         response = _http.get(f"{GMAIL_API}/messages", params=params, headers=headers)
         response.raise_for_status()
         result = response.json()
+
         def fetch_message(entry: dict) -> dict:
             message_id = entry["id"]
-            detail = _http.get(f"{GMAIL_API}/messages/{message_id}", params={"format": "full"}, headers=headers)
+            detail = _http.get(
+                f"{GMAIL_API}/messages/{message_id}",
+                params={
+                    "format": "metadata",
+                    "metadataHeaders": ["Subject", "From", "To", "Date"],
+                },
+                headers=headers,
+            )
             detail.raise_for_status()
+            return preprocess_message(detail.json(), None)
+    
 
-            def get_attachment(attachment_id: str) -> str:
-                attachment = _http.get(
-                    f"{GMAIL_API}/messages/{message_id}/attachments/{attachment_id}",
-                    headers=headers,
-                )
-                attachment.raise_for_status()
-                return attachment.json()["data"]
-
-            return preprocess_message(detail.json(), get_attachment)
-
-        messages = list(_message_workers.map(fetch_message, result.get("messages", [])))
+        raw_messages = result.get("messages", [])
+        print("Raw messages:", raw_messages[0])
+        messages = list(_message_workers.map(fetch_message, raw_messages))
         messages.sort(key=lambda m: m.get("date", ""), reverse=sort == "latest")
     except httpx.HTTPStatusError as exc:
         if exc.response.status_code == 401:
@@ -181,6 +196,7 @@ def get_unread(
     page = {
         "messages": messages,
         "next_page_token": result.get("nextPageToken"),
+        "page_size": safe_page_size,
         "total_count": len(messages),
     }
     with _unread_cache_lock:
@@ -196,6 +212,42 @@ def get_unread(
             _unread_cache[key] = (expires_at, deepcopy(page), timer)
             timer.start()
     return page
+
+def get_message_detail(credential: GmailCredential, message_id: str) -> dict:
+    token = _get_access_token(credential)
+    headers = {"Authorization": f"Bearer {token}"}
+    try:
+        detail = _http.get(
+            f"{GMAIL_API}/messages/{message_id}",
+            params={"format": "full"},
+            headers=headers,
+        )
+        detail.raise_for_status()
+        payload = detail.json()
+
+        def get_attachment(attachment_id: str) -> str:
+            attachment = _http.get(
+                f"{GMAIL_API}/messages/{message_id}/attachments/{attachment_id}",
+                headers=headers,
+            )
+            attachment.raise_for_status()
+            return attachment.json()["data"]
+
+        return preprocess_message(payload, get_attachment)
+    except httpx.HTTPStatusError as exc:
+        if exc.response.status_code == 401:
+            with _token_lock:
+                cached = _token_cache.get(str(credential.user_id))
+                if cached and cached[1] == token:
+                    _token_cache.pop(str(credential.user_id), None)
+            raise HTTPException(status_code=401, detail="Gmail authorization expired; reconnect Gmail") from exc
+        if exc.response.status_code == 404:
+            raise HTTPException(status_code=404, detail="Message not found") from exc
+        logger.error("Gmail message detail failed with HTTP %s", exc.response.status_code)
+        raise HTTPException(status_code=502, detail="Unable to retrieve Gmail message") from exc
+    except (httpx.RequestError, ValueError, KeyError) as exc:
+        logger.error("Unable to retrieve Gmail message (%s)", type(exc).__name__)
+        raise HTTPException(status_code=502, detail="Unable to retrieve Gmail message") from exc
 
 
 def get_unread_dto(

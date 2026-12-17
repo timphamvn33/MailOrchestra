@@ -5,6 +5,7 @@ from app.core.security import GmailCredential, LoginSession, current_session
 from app.db.database import get_db
 from app.integration.gmail.client.client import (
     get_unread,
+    get_message_detail,
     mark_as_read,
     mark_as_unread,
     delete_email,
@@ -15,11 +16,13 @@ from app.integration.gmail.client.client import (
 )
 
 router = APIRouter(prefix="/api/gmail", tags=["gmail"])
+PAGE_SIZE = 25
 
 
 @router.get("/unread")
 def unread(
     page_token: str | None = Query(default=None, max_length=2048),
+    page_size: int = Query(default=PAGE_SIZE, ge=1, le=50),
     sort: str = Query(default="latest", pattern="^(latest|oldest)$"),
     start_date: str | None = Query(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$"),
     end_date: str | None = Query(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$"),
@@ -30,7 +33,19 @@ def unread(
     credential = db.get(GmailCredential, session.user_id)
     if credential is None:
         raise HTTPException(status_code=400, detail="Connect Gmail first")
-    return get_unread(credential, page_token, sort, start_date, end_date, inbox_only)
+    return get_unread(credential, page_token, sort, start_date, end_date, inbox_only, page_size)
+
+
+@router.get("/messages/{message_id}")
+def message_detail(
+    message_id: str,
+    session: LoginSession = Depends(current_session),
+    db: Session = Depends(get_db),
+):
+    credential = db.get(GmailCredential, session.user_id)
+    if credential is None:
+        raise HTTPException(status_code=400, detail="Connect Gmail first")
+    return get_message_detail(credential, message_id)
 
 
 @router.post("/messages/{message_id}/read")
