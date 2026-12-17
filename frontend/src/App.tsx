@@ -1,15 +1,22 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
 import LandingPage from './LandingPage'
 import DashboardLayout from './components/DashboardLayout'
 import ProtectedRoute from './components/ProtectedRoute'
 import LoginPage from './pages/LoginPage'
 import MessagesWorkspace from './pages/MessagesWorkspace'
-import {type Email} from './pages/MessagesPage'
+import { type Email } from './pages/MessagesPage'
 import Logo from './components/Logo'
 
+const PAGE_SIZE = 25
+
 type Account = { email: string; gmail_connected: boolean }
-type EmailPage = { messages: Email[]; next_page_token: string | null }
+type EmailPage = {
+  messages: Email[]
+  next_page_token: string | null
+  page_size?: number
+  total_count?: number
+}
 
 async function api<T>(
   path: string,
@@ -50,13 +57,21 @@ function App() {
   const [password, setPassword] = useState('')
 
   const [messages, setMessages] = useState<Email[]>([])
+  const [selectedEmail, setSelectedEmail] = useState<Email | null>(null)
+  const [loadingDetail, setLoadingDetail] = useState(false)
+  const [detailError, setDetailError] = useState('')
   const [starringMessages, setStarringMessages] = useState<string[]>([])
   const [deletingMessages, setDeletingMessages] = useState<string[]>([])
   const [archivingMessages, setArchivingMessages] = useState<string[]>([])
   const [nextPage, setNextPage] = useState<string | null>(null)
+  const [currentPage, setCurrentPage] = useState(1)
+  const [pageTokens, setPageTokens] = useState<(string | null)[]>([null])
   const [sort, setSort] = useState<'latest' | 'oldest'>('latest')
   const [startDate, setStartDate] = useState('')
   const [endDate, setEndDate] = useState('')
+
+  const pageTokensRef = useRef<(string | null)[]>([null])
+  pageTokensRef.current = pageTokens
 
   // Restore the existing server-side session when the application starts.
   useEffect(() => {
@@ -81,10 +96,23 @@ function App() {
     return () => controller.abort()
   }, [])
 
+  const resetPagination = useCallback(() => {
+    setMessages([])
+    setSelectedEmail(null)
+    setDetailError('')
+    setNextPage(null)
+    setCurrentPage(1)
+    setPageTokens([null])
+  }, [])
+
   const clearSession = useCallback((message = 'Session expired. Please sign in again.') => {
     setAccount(null)
     setMessages([])
+    setSelectedEmail(null)
+    setDetailError('')
     setNextPage(null)
+    setCurrentPage(1)
+    setPageTokens([null])
     setError(message)
     navigate('/login', { replace: true })
   }, [navigate])
@@ -106,6 +134,88 @@ function App() {
     return () => window.clearInterval(interval)
   }, [account, clearSession])
 
+  const loadMessages = useCallback(async (targetPage = 1, explicitToken?: string | null) => {
+    setLoadingMessages(true)
+    setError('')
+
+    const tokenToUse =
+      explicitToken !== undefined
+        ? explicitToken
+        : (pageTokensRef.current[targetPage - 1] ?? null)
+
+    try {
+      const params = new URLSearchParams()
+      params.append('inbox_only', 'true')
+      params.append('page_size', String(PAGE_SIZE))
+      if (tokenToUse) params.append('page_token', tokenToUse)
+      params.append('sort', sort)
+      if (startDate) params.append('start_date', startDate)
+      if (endDate) params.append('end_date', endDate)
+
+      const query = params.toString()
+      const result = await api<EmailPage>(
+        `/api/gmail/unread${query ? `?${query}` : ''}`,
+        undefined,
+        () => clearSession(),
+      )
+
+      setMessages(result.messages.slice(0, PAGE_SIZE))
+      setNextPage(result.next_page_token)
+      setCurrentPage(targetPage)
+
+      setPageTokens(prev => {
+        const updated = [...prev]
+        updated[targetPage - 1] = tokenToUse
+        if (result.next_page_token) {
+          updated[targetPage] = result.next_page_token
+        }
+        return updated
+      })
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to load messages')
+    } finally {
+      setLoadingMessages(false)
+    }
+  }, [sort, startDate, endDate, clearSession])
+
+  const loadMessageDetail = useCallback(async (messageId: string) => {
+    // Clicking the already-open email toggles it closed without another request.
+    if (selectedEmail?.id === messageId) {
+      setSelectedEmail(null)
+      setDetailError('')
+      return
+    }
+
+    setLoadingDetail(true)
+    setDetailError('')
+    const summaryFallback = messages.find(item => item.id === messageId) ?? null
+    setSelectedEmail(summaryFallback)
+
+    try {
+      const fullMessage = await api<Email>(
+        `/api/gmail/messages/${messageId}`,
+        undefined,
+        () => clearSession(),
+      )
+      setSelectedEmail(fullMessage)
+      setMessages(previous => previous.map(item => (item.id === messageId ? { ...item, ...fullMessage } : item)))
+    } catch (err) {
+      setDetailError(err instanceof Error ? err.message : 'Unable to load email detail')
+    } finally {
+      setLoadingDetail(false)
+    }
+  }, [clearSession, messages, selectedEmail])
+
+  // Load inbox messages when the user opens Messages or changes a filter.
+  useEffect(() => {
+    if (
+      location.pathname === '/messages' &&
+      account?.gmail_connected
+    ) {
+      void loadMessages(1, null)
+    }
+  }, [location.pathname, account?.gmail_connected, sort, startDate, endDate, loadMessages])
+
   async function submitAccount(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
     setBusy(true)
@@ -121,8 +231,7 @@ function App() {
       const authenticatedAccount = await api<Account>('/api/auth/me')
       setAccount(authenticatedAccount)
       setPassword('')
-      setMessages([])
-      setNextPage(null)
+      resetPagination()
       navigate('/messages', { replace: true })
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to sign in')
@@ -148,44 +257,6 @@ function App() {
     }
   }
 
-  const loadMessages = useCallback(async (token?: string) => {
-    setLoadingMessages(true)
-    setError('')
-
-    try {
-      const params = new URLSearchParams()
-      params.append('inbox_only', 'true')
-      if (token) params.append('page_token', token)
-      params.append('sort', sort)
-      if (startDate) params.append('start_date', startDate)
-      if (endDate) params.append('end_date', endDate)
-
-      const query = params.toString()
-      const result = await api<EmailPage>(
-        `/api/gmail/unread${query ? `?${query}` : ''}`,
-        undefined,
-        () => clearSession(),
-      )
-
-      setMessages(previous => token ? [...previous, ...result.messages] : result.messages)
-      setNextPage(result.next_page_token)
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to load messages')
-    } finally {
-      setLoadingMessages(false)
-    }
-  }, [sort, startDate, endDate, clearSession])
-
-  // Load inbox messages when the user opens Messages or changes a filter.
-  useEffect(() => {
-    if (
-      location.pathname === '/messages' &&
-      account?.gmail_connected
-    ) {
-      void loadMessages()
-    }
-  }, [location.pathname, account?.gmail_connected, sort, startDate, endDate, loadMessages])
-
   async function logout() {
     setBusy(true)
     setError('')
@@ -193,8 +264,7 @@ function App() {
     try {
       await api<void>('/api/auth/logout', { method: 'POST' })
       setAccount(null)
-      setMessages([])
-      setNextPage(null)
+      resetPagination()
       setPassword('')
       navigate('/', { replace: true })
       window.scrollTo(0, 0)
@@ -212,6 +282,7 @@ function App() {
     try {
       await api(`/api/gmail/messages/${messageId}`, { method: 'DELETE' }, () => clearSession())
       setMessages(previous => previous.filter(message => message.id !== messageId))
+      if (selectedEmail?.id === messageId) setSelectedEmail(null)
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to move message to Trash')
     } finally {
@@ -224,6 +295,7 @@ function App() {
     try {
       await api(`/api/gmail/messages/${messageId}/read`, { method: 'POST' }, () => clearSession())
       setMessages(previous => previous.filter(message => message.id !== messageId))
+      if (selectedEmail?.id === messageId) setSelectedEmail(null)
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to mark as read')
     }
@@ -245,6 +317,7 @@ function App() {
     try {
       await api(`/api/gmail/messages/${messageId}/archive`, { method: 'POST' }, () => clearSession())
       setMessages(previous => previous.filter(message => message.id !== messageId))
+      if (selectedEmail?.id === messageId) setSelectedEmail(null)
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to archive message')
     } finally {
@@ -265,6 +338,9 @@ function App() {
       setMessages(previous => previous.map(item =>
         item.id === message.id ? { ...item, starred: result.starred } : item,
       ))
+      if (selectedEmail?.id === message.id) {
+        setSelectedEmail(prev => (prev ? { ...prev, starred: result.starred } : null))
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to update star')
     } finally {
@@ -327,47 +403,66 @@ function App() {
 
       {/* Authenticated application routes */}
       <Route element={<ProtectedRoute account={account} />}>
-        <Route element={<DashboardLayout account={account!} busy={busy} onLogout={logout} />}>
+        <Route
+          element={
+            <DashboardLayout
+              account={account!}
+              busy={busy}
+              onLogout={logout}
+              error={error}
+              loadingMessages={loadingMessages}
+              hasMessages={messages.length > 0}
+              actionsDisabled={archivingMessages.length > 0}
+              sort={sort}
+              startDate={startDate}
+              endDate={endDate}
+              onConnect={() => void connect()}
+              onLoadMessages={token => void loadMessages(1, token)}
+              onSortChange={value => {
+                setSort(value)
+                resetPagination()
+              }}
+              onStartDateChange={value => {
+                setStartDate(value)
+                resetPagination()
+              }}
+              onEndDateChange={value => {
+                setEndDate(value)
+                resetPagination()
+              }}
+              onClearFilters={() => {
+                setSort('latest')
+                setStartDate('')
+                setEndDate('')
+                resetPagination()
+              }}
+            />
+          }
+        >
           <Route
             path="/messages"
             element={
               <MessagesWorkspace
                 account={account!}
-                busy={busy}
                 loadingMessages={loadingMessages}
                 messages={messages}
+                selectedEmail={selectedEmail}
+                loadingDetail={loadingDetail}
+                detailError={detailError}
+                onSelectEmail={messageId => void loadMessageDetail(messageId)}
+                onCloseEmailDetail={() => {
+                  setSelectedEmail(null)
+                  setDetailError('')
+                }}
                 nextPage={nextPage}
+                currentPage={currentPage}
+                totalKnownPages={pageTokens.length}
+                hasNextPage={Boolean(nextPage)}
+                onPageChange={page => void loadMessages(page)}
                 error={error}
-                sort={sort}
-                startDate={startDate}
-                endDate={endDate}
                 starringMessages={starringMessages}
                 deletingMessages={deletingMessages}
                 archivingMessages={archivingMessages}
-                onConnect={() => void connect()}
-                onLoadMessages={token => void loadMessages(token)}
-                onSortChange={value => {
-                  setSort(value)
-                  setMessages([])
-                  setNextPage(null)
-                }}
-                onStartDateChange={value => {
-                  setStartDate(value)
-                  setMessages([])
-                  setNextPage(null)
-                }}
-                onEndDateChange={value => {
-                  setEndDate(value)
-                  setMessages([])
-                  setNextPage(null)
-                }}
-                onClearFilters={() => {
-                  setSort('latest')
-                  setStartDate('')
-                  setEndDate('')
-                  setMessages([])
-                  setNextPage(null)
-                }}
                 onMarkAsRead={id => void markAsRead(id)}
                 onMarkAsUnread={id => void markAsUnread(id)}
                 onArchive={id => void archiveMessage(id)}
@@ -376,7 +471,6 @@ function App() {
               />
             }
           />
-          
         </Route>
       </Route>
 

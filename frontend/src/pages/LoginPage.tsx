@@ -42,7 +42,7 @@ export default function LoginPage({
         </p>
       )}
 
-      <div className="mt-8 grid gap-6 lg:grid-cols-[minmax(0,0.8fr)_minmax(0,1.2fr)] lg:items-start xl:grid-cols-[minmax(0,24rem)_minmax(0,1fr)]">
+      <div className="mt-5 grid gap-6 lg:grid-cols-[minmax(0,0.8fr)_minmax(0,1.2fr)] lg:items-start xl:grid-cols-[minmax(0,24rem)_minmax(0,1fr)]">
         <form onSubmit={onSubmit} className="grid w-full max-w-sm gap-4 rounded-2xl border border-slate-200 bg-white p-6">
           <h2 className="text-xl font-semibold">{signup ? 'Create account' : 'Sign in'}</h2>
 
@@ -96,7 +96,7 @@ export default function LoginPage({
               </div>
             </div>
 
-            <div className="mt-8 grid items-center gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(0,13rem)]">
+            <div className="mt-5 grid items-center gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(0,13rem)]">
               <div>
                 <h2 id="about-mailorchestra" className="max-w-md text-3xl font-semibold leading-tight tracking-tight sm:text-4xl">
                   Your life, organized by AI.

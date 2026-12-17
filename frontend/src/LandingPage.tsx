@@ -129,7 +129,7 @@ function LandingPage({ onSignIn, onGetStarted }: LandingPageProps) {
               <h1 className="mt-6 text-4xl font-bold leading-[1.08] tracking-tight text-slate-900 sm:text-5xl xl:text-6xl">Meet <span className="text-indigo-600">MailOrchestra.</span><br />Make room for what matters.</h1>
               <p className="mt-5 text-lg font-semibold text-indigo-600">Analyze. Organize. Take action.</p>
               <p className="mt-4 max-w-xl text-base leading-7 text-slate-600 sm:text-lg">A calmer home for your inbox today, with AI-powered help for emails, bills, and appointments on the way.</p>
-              <div className="mt-8 flex flex-wrap gap-3">
+              <div className="mt-5 flex flex-wrap gap-3">
                 <button type="button" onClick={onGetStarted} className={primaryButton}>Get Started <ArrowRight size={17} aria-hidden="true" /></button>
                 <a href="#dashboard-preview" className={secondaryButton}><Play size={16} aria-hidden="true" /> Watch Demo <span className="text-xs font-normal">(preview)</span></a>
               </div>
@@ -190,7 +190,7 @@ function LandingPage({ onSignIn, onGetStarted }: LandingPageProps) {
                   <li key={item} className="flex items-start gap-3"><span className="mt-0.5 rounded-full bg-indigo-100 p-1 text-indigo-600"><Check size={14} aria-hidden="true" /></span>{item}</li>
                 ))}
               </ul>
-              <p className="mt-8 font-semibold text-indigo-600">Smart tools. A more organized you.</p>
+              <p className="mt-5 font-semibold text-indigo-600">Smart tools. A more organized you.</p>
             </div>
           </div>
         </section>

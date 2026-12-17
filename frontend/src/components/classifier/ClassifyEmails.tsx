@@ -1,4 +1,3 @@
-
 import {
   Bot,
   CheckCircle2,
@@ -6,7 +5,7 @@ import {
   Send,
   Sparkles,
 } from 'lucide-react'
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { EmailClassifierWelcome } from './ClassifyEmailsWelcome'
 import { getCategoryColor } from './ClassifyEmailsCategoryColors'
 
@@ -102,22 +101,17 @@ export default function ClassifyEmails() {
 
   const [isSubmitting, setIsSubmitting] = useState(false)
 
-  const handleSubmit = async (overridePrompt?: string) => {
+  const endRef = useRef<HTMLDivElement>(null)
+
+  // Keep the newest result in view inside the scrollable conversation area
+  useEffect(() => {
+    endRef.current?.scrollIntoView({ block: 'end' })
+  }, [results.length, hasSearched, error])
+
+  const handleSend = async (overridePrompt?: string) => {
     const text = (overridePrompt ?? prompt).trim()
 
-    if (!text || isSubmitting) return
-
-    setIsSubmitting(true)
-
-    try {
-      // Send `text` to your backend endpoint
-    } finally {
-      setIsSubmitting(false)
-    }
-  }
-
-  const handleSend = async () => {
-    if (!prompt.trim() || loading) return
+    if (!text || loading) return
 
     setLoading(true)
     setError('')
@@ -127,7 +121,7 @@ export default function ClassifyEmails() {
     setProgress(null)
 
     try {
-      await streamClassification(prompt, event => {
+      await streamClassification(text, event => {
         if (event.type === 'start') {
           setProgress({
             done: 0,
@@ -163,13 +157,33 @@ export default function ClassifyEmails() {
     }
   }
 
-    return (
+  // Used by the welcome suggestions. Previously this was an empty stub.
+  const handleSubmit = async (overridePrompt?: string) => {
+    const text = (overridePrompt ?? prompt).trim()
+
+    if (!text || isSubmitting) return
+
+    setIsSubmitting(true)
+
+    try {
+      await handleSend(text)
+    } finally {
+      setIsSubmitting(false)
+    }
+  }
+
+  const progressPercent =
+    progress && progress.total > 0
+      ? Math.round((progress.done / progress.total) * 100)
+      : 0
+
+  return (
     <section
-      className="flex w-full min-w-0 flex-col gap-2.5 sm:gap-3"
+      className="flex h-full min-h-0 w-full min-w-0 flex-col gap-2.5 p-3 sm:gap-3 sm:p-4"
       aria-labelledby="classification-title"
     >
-      {/* Classifier Header (Compact) */}
-      <div className="flex min-w-0 items-center gap-2.5">
+      {/* Classifier Header (fixed) */}
+      <div className="flex shrink-0 min-w-0 items-center gap-2.5">
         <div className="shrink-0 rounded-xl bg-indigo-100 p-2 text-indigo-700">
           <Bot size={20} aria-hidden="true" />
         </div>
@@ -187,10 +201,10 @@ export default function ClassifyEmails() {
         </div>
       </div>
 
-      {/* Classification Assistant */}
-      <div className="w-full min-w-0 overflow-hidden rounded-xl border border-slate-200 bg-white">
-        {/* Assistant Header */}
-        <div className="border-b border-slate-200 px-3 py-2.5 sm:px-4 sm:py-3">
+      {/* Classification Assistant: fills the remaining height */}
+      <div className="flex min-h-0 w-full min-w-0 flex-1 flex-col overflow-hidden rounded-xl border border-slate-200 bg-white">
+        {/* Assistant Header (fixed) */}
+        <div className="shrink-0 border-b border-slate-200 px-3 py-2.5 sm:px-4 sm:py-3">
           <h2 className="text-xs font-semibold text-slate-900 sm:text-sm">
             Email classification assistant
           </h2>
@@ -199,9 +213,9 @@ export default function ClassifyEmails() {
           </p>
         </div>
 
-        {/* Assistant Conversation */}
-        <div className="min-h-0 min-w-0 space-y-2.5 bg-slate-50 p-2.5 sm:space-y-3 sm:p-4">
-          {/* Welcome Message (Hide Sparkles icon on narrow screens to save horizontal width) */}
+        {/* Assistant Conversation: the ONLY scrollable part */}
+        <div className="min-h-0 min-w-0 flex-1 space-y-2.5 overflow-y-auto overscroll-contain bg-slate-50 p-2.5 sm:space-y-3 sm:p-4">
+          {/* Welcome Message */}
           <div className="flex min-w-0 items-start gap-2">
             <div className="hidden shrink-0 rounded-lg bg-indigo-100 p-1.5 text-indigo-700 sm:block">
               <Sparkles size={15} aria-hidden="true" />
@@ -220,11 +234,90 @@ export default function ClassifyEmails() {
             </div>
           </div>
 
-          {/* ... keep your Error, Failed Emails, Empty Results, Progress, and Results blocks ... */}
+          {/* Error */}
+          {error && (
+            <div
+              role="alert"
+              className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700"
+            >
+              {error}
+            </div>
+          )}
+
+          {/* Failed Emails */}
+          {hasSearched && failedCount > 0 && (
+            <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+              {failedCount} email{failedCount === 1 ? '' : 's'} could not be classified.
+            </div>
+          )}
+
+          {/* Empty Results */}
+          {hasSearched && !error && results.length === 0 && (
+            <div className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs text-slate-600">
+              No matching emails found.
+            </div>
+          )}
+
+          {/* Progress */}
+          {loading && (
+            <div className="rounded-lg border border-slate-200 bg-white px-3 py-2">
+              {progress ? (
+                <>
+                  <div className="flex items-center justify-between text-xs text-slate-600">
+                    <span>Classifying emails...</span>
+                    <span className="tabular-nums">
+                      {progress.done}/{progress.total}
+                    </span>
+                  </div>
+                  <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
+                    <div
+                      className="h-full rounded-full bg-indigo-600 transition-[width] duration-200"
+                      style={{ width: `${progressPercent}%` }}
+                    />
+                  </div>
+                </>
+              ) : (
+                <p className="flex items-center gap-1.5 text-xs text-slate-600">
+                  <Loader2 size={13} className="animate-spin" aria-hidden="true" />
+                  Fetching unread emails...
+                </p>
+              )}
+            </div>
+          )}
+
+          {/* Results */}
+          {results.length > 0 && (
+            <ul className="space-y-1.5">
+              {results.map(email => (
+                <li
+                  key={email.id}
+                  className="min-w-0 rounded-lg border border-slate-200 bg-white px-3 py-2"
+                >
+                  <div className="flex min-w-0 items-start justify-between gap-2">
+                    <p className="min-w-0 flex-1 truncate text-xs font-semibold text-slate-900 sm:text-sm">
+                      {email.subject}
+                    </p>
+                    <span
+                      className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold sm:text-xs ${getCategoryColor(
+                        email.category
+                      )}`}
+                    >
+                      {email.category}
+                    </span>
+                  </div>
+                  <p className="mt-0.5 truncate text-xs text-slate-500">
+                    {email.sender}
+                  </p>
+                </li>
+              ))}
+            </ul>
+          )}
+
+          <div ref={endRef} />
         </div>
 
-        {/* Prompt Input */}
-        <div className="min-w-0 border-t border-slate-200 p-2.5 sm:p-4">
+        {/* Prompt Input (pinned to the bottom) */}
+        <div className="shrink-0 min-w-0 border-t border-slate-200 bg-white p-2.5 sm:p-4">
           <label
             htmlFor="classification-prompt"
             className="text-xs font-semibold text-slate-700"
@@ -242,7 +335,7 @@ export default function ClassifyEmails() {
             className="mt-1.5 block min-h-16 w-full min-w-0 resize-y rounded-xl border border-slate-300 bg-white p-2.5 text-xs leading-relaxed text-slate-900 outline-none placeholder:text-slate-400 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100 disabled:cursor-not-allowed disabled:bg-slate-50 sm:text-sm"
           />
 
-          {/* Footer Actions: Stack vertically inside narrow sidebar until xl */}
+          {/* Footer Actions: stack vertically inside narrow sidebar until xl */}
           <div className="mt-2.5 flex min-w-0 flex-col gap-2 xl:flex-row xl:items-center xl:justify-between">
             <p className="flex items-start gap-1.5 text-[11px] leading-snug text-emerald-600 sm:text-xs">
               <CheckCircle2
@@ -255,7 +348,7 @@ export default function ClassifyEmails() {
 
             <button
               type="button"
-              onClick={handleSend}
+              onClick={() => void handleSend()}
               disabled={!prompt.trim() || loading}
               className="inline-flex min-h-9 w-full shrink-0 items-center justify-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-2 text-xs font-semibold text-white transition-colors hover:bg-indigo-700 active:bg-indigo-800 disabled:cursor-not-allowed disabled:opacity-50 xl:w-auto sm:text-sm"
             >
